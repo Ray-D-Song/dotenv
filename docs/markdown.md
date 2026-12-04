@@ -1,0 +1,84 @@
+# Markdown 与数学笔记
+
+架构：Windows 终端（Rio）→ WSL2 或 SSH Linux → Neovim。所有插件、parser、LaTeX 和图片转换工具都安装在 **运行 Neovim 的 Linux 主机**。Linux 上不需要安装 Rio。
+
+## 安装
+
+支持 Debian/Ubuntu 和 Arch 系 Linux。使用普通用户运行，系统包安装时由脚本调用 sudo：
+
+```sh
+make install
+# 新增 tree-sitter CLI 的 GitHub 下载也支持现有镜像选项
+make proxy-install
+```
+
+安装现在包含 TeX Live、ImageMagick、Ghostscript、C 编译器和 tree-sitter CLI 0.25.10。TeX Live 占用空间较多，但安装完成后公式编译不再临时联网下载宏包。`scripts/bootstrap.mjs` 使用相同的依赖安装实现。若只需重试本次新增的 Linux 依赖：
+
+```sh
+node scripts/markdown_deps.mjs
+```
+
+需要 **Neovim 0.11.x**。本集成固定 nvim-treesitter 的旧 `master` API，支持 0.11、不支持 0.12；不要单独把 parser 管理器切换到新 `main` 分支。低于或高于该范围时安装检查会失败，插件集成会禁用。`make update-nvim` 仍下载上游最新版本，升级前检查其版本；未来迁移 0.12 需要同时迁移 parser 配置。
+
+首次启动 Neovim 后执行：
+
+```vim
+:Lazy restore
+:TSInstallSync markdown markdown_inline latex html
+:checkhealth snacks
+```
+
+新插件和构建工具需要联网下载；`--proxy` 仅处理仓库安装脚本中的 GitHub 文件下载，不修改 Lazy/Git 的全局网络配置。第一次 parser 安装后，日常查看本地笔记不需要联网。
+
+Snacks 的公式编译固定使用系统 `pdflatex`，即使系统另有 Tectonic 也不会切换到它。独立 `$$` 块会补充跨 Markdown 节点识别，避免公式中独占一行的 `=` 被当成标题而漏掉公式；代码块内的示例与未闭合公式保持源码。
+
+安装脚本实际编译测试公式并把 PDF 转成 PNG，失败时返回非零状态。如果 ImageMagick 的策略禁止读取 PDF，脚本只在当前用户配置中补充 PDF **读取**许可，保留其他规则，备份已有文件为 `policy.xml.dotenv-backup`；不改系统策略。修复后再次转换，仍失败时恢复原配置。
+
+## 使用
+
+打开 `.md` 文件自动渲染标题、列表、表格、代码块、`$$…$$` 公式和本地 PNG/JPEG/GIF/WebP 图片。公式由 Snacks 处理，render-markdown 的文字公式转换已关闭，避免重复显示。公式生成时预留足够页面宽度，再按终端窗口缩放，避免长分式先被 PDF 裁掉。光标进入公式时显示源码；渲染只改变视图，不改文件。
+
+- `<Space>mr` 或 `:MarkdownRenderToggle`：同步切换当前缓冲区的 Markdown、图片和公式渲染。
+- `:RenderMarkdown` 系列命令仅控制 Markdown 装饰；要同步切换请用上面的命令。
+- [验收笔记](../examples/markdown-math.md) 包含原始的 9 个公式、表格和本地图片，末尾“那么：”未补写结论。
+
+Snacks 当前上游尚未内置 Rio 识别；本仓库将 Rio 识别、数据流传输和文档开关集中封装，并随插件锁文件固定版本。没有使用全局 `TERM` 伪装。无图片支持的终端继续显示 Markdown 排版和 LaTeX 源码，不强制发图，不自动打开浏览器。
+
+本集成不安装 Mermaid、视频或 Typst 工具，相关 health 提示不影响 Markdown/LaTeX。远程 Linux 没有 `kitty`、`wezterm` 或 `ghostty` 客户端程序也是正常的；判断图片能力看终端检测和 placeholders 结果，而不是服务器能否找到客户端可执行文件。
+
+## WSL2、SSH 与 tmux
+
+图片统一以数据流传输，Windows 不需要访问 Linux 缓存路径，也不需要共享目录或开启 X11 转发。Rio 的版本与配置由 Windows 客户端独立管理；需要支持 Kitty graphics 的 Unicode placeholders。Windows Rio 推荐使用新版完整 MSI/ZIP，保留随包提供的 ConPTY 文件。
+
+tmux 需要 3.3 或更新版本，配置包含 `allow-passthrough on`。更新已有会话：
+
+```sh
+tmux source-file ~/.tmux.conf
+tmux show -gv allow-passthrough
+```
+
+旧版 tmux 会忽略该配置；请升级或先绕开 tmux 使用。SSH 时使用带终端的交互会话，避免丢失终端响应。WezTerm 缺少本集成需要的 placeholders，默认保留公式源码。
+
+## 检查与排障
+
+1. Linux 编译/转换：`node scripts/markdown_deps.mjs --check`。检查 Neovim、宏包、工具版本和实际 PNG；该命令不安装软件、不修改策略。
+2. Neovim：`:checkhealth nvim-treesitter`、`:checkhealth snacks`。确认四个 parser 已安装、终端识别为 Rio、支持 placeholders。公式转换错误会显示通知。
+3. 图片诊断：`:lua print(vim.inspect(Snacks.image.terminal.env()))`；`remote = true` 是预期行为，表示使用数据流，与是否通过 SSH 登录无关。
+4. 先在 Rio → WSL2 或直接 SSH 的 Neovim 打开验收笔记，再加入 tmux。直连成功但 tmux 失败时检查版本和 passthrough；只显示源码时先检查终端检测、工具和 parser，不要设置全局强制显示。
+5. PDF 策略问题使用 `magick -list policy`（IM6 用 `convert -list policy`）定位；脚本无法覆盖管理员策略时会报错，不会修改系统策略。
+
+## 验收
+
+分别在 WSL2、SSH 和 tmux 中检查：9 个公式（复杂分式、极限、导数、外框）和图片完整显示，源码可编辑；上下滚动、分屏、缩放、明暗主题切换和反复切换渲染后没有残留；保存前后源码不因渲染改变。
+
+Linux 端的自动检查不代表已经通过 Windows Rio 端到端验收。原笔记的数学说明按原文保留，未补充洛必达法则的适用条件。
+
+开发验证：`node --test tests/markdown_deps.test.mjs`；已安装 TeX/ImageMagick 时加 `DOTENV_INTEGRATION_TESTS=1`，验证真实 PDF 禁读和用户策略修复。Neovim 集成检查：将 lazy.nvim 和四个依赖插件按锁文件版本检出到独立目录（目录名使用仓库名），然后在仓库根目录运行：
+
+```sh
+DOTENV_TEST_PLUGIN_ROOT=/path/to/test-plugins nvim --headless -u tests/minimal_init.lua \
+  '+TSInstallSync markdown markdown_inline latex html' '+qa!'
+DOTENV_TEST_PLUGIN_ROOT=/path/to/test-plugins nvim --headless -u tests/minimal_init.lua -l tests/markdown.lua
+```
+
+测试时建议将 `XDG_CONFIG_HOME`、`XDG_DATA_HOME`、`XDG_STATE_HOME`、`XDG_CACHE_HOME` 指向临时目录，避免影响日常 Neovim 状态。测试会编译全部 9 个公式，校验图片传输字节、代码块排除和开关不修改源码；它不验证 Windows 客户端的最终像素显示。

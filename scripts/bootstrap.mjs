@@ -1,6 +1,7 @@
 import { checkDeps } from './check_deps.mjs';
 import { currentOS } from './utils.mjs';
 import { linuxInstallDeps } from './linux_install_deps.mjs';
+import { installMarkdownDeps } from './markdown_deps.mjs';
 import { isFontInstalled, downloadNerdFont } from './download_nerd_font.mjs';
 import { createSymlinks } from './create_symlink.mjs';
 import { execSync } from 'child_process';
@@ -63,6 +64,10 @@ if (os === 'linux') {
 const result = checkDeps(deps);
 if (!result.allPresent) {
   await autoInstall(os, result)
+}
+
+if (os === 'linux') {
+  await installMarkdownDeps();
 }
 
 // 2. Check and install Nerd Font

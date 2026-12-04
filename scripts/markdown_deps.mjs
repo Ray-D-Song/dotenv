@@ -1,0 +1,202 @@
+import { execFileSync } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { arch, homedir, tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
+import { detectDistro } from './linux_install_deps.mjs';
+import { downloadUrl, ensurePathInShellConfig } from './utils.mjs';
+
+export const TREE_SITTER_VERSION = '0.25.10';
+export const latexFiles = ['standalone.cls', 'varwidth.sty', 'preview.sty', 'xcolor.sty', 'amsmath.sty', 'amssymb.sty', 'amsfonts.sty', 'amscd.sty', 'mathtools.sty'];
+const packages = {
+  debian: ['imagemagick', 'ghostscript', 'texlive-latex-extra', 'texlive-latex-recommended', 'texlive-fonts-recommended', 'build-essential', 'curl', 'tar', 'git'],
+  arch: ['imagemagick', 'ghostscript', 'texlive-latex', 'texlive-latexextra', 'texlive-latexrecommended', 'texlive-fontsrecommended', 'texlive-mathscience', 'base-devel', 'curl', 'tar', 'git'],
+};
+
+export function packagesFor(distro) {
+  if (!packages[distro]) throw new Error('Markdown dependencies support Debian/Ubuntu and Arch Linux only.');
+  return [...packages[distro]];
+}
+
+function run(command, args, options = {}) {
+  return execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, ...options });
+}
+
+function available(command) {
+  try { run('which', [command]); return true; } catch { return false; }
+}
+
+function magickCommand() {
+  if (available('magick')) return 'magick';
+  if (available('convert') && available('identify')) return 'convert';
+  throw new Error('ImageMagick is missing (magick, or convert + identify).');
+}
+
+function missingTools() {
+  const missing = ['pdflatex', 'kpsewhich', 'gs', 'cc', 'curl', 'tar', 'git'].filter(cmd => !available(cmd));
+  try { magickCommand(); } catch { missing.push('ImageMagick'); }
+  for (const file of latexFiles) {
+    try { if (!run('kpsewhich', [file]).trim()) missing.push(file); } catch { missing.push(file); }
+  }
+  return missing;
+}
+
+export function checkNvim() {
+  const version = run('nvim', ['--version']).split('\n')[0];
+  if (!/^NVIM v0\.11\./.test(version)) {
+    throw new Error(`Markdown integration requires stable Neovim 0.11.x; found ${version}. Install 0.11.x before retrying (the pinned parser manager does not support 0.12).`);
+  }
+}
+
+export function policyWithPdfRead(content) {
+  const marker = '<!-- dotenv: PDF read for Markdown math -->';
+  if (content.includes(marker)) return content;
+  // Refuse to rewrite an unfamiliar/malformed document or unrelated rules.
+  if (!/^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<policymap(?:\s[^>]*)?>/.test(content) || !/<\/policymap>\s*$/.test(content)) {
+    throw new Error('Cannot safely extend the existing ImageMagick policy.xml; fix its XML manually.');
+  }
+  return content.replace(/<\/policymap>\s*$/, `  ${marker}\n  <policy domain="coder" rights="read" pattern="PDF" />\n</policymap>\n`);
+}
+
+export function ensurePdfPolicy(configHome = process.env.XDG_CONFIG_HOME || join(homedir(), '.config')) {
+  const file = join(configHome, 'ImageMagick', 'policy.xml');
+  let stat;
+  try { stat = lstatSync(file); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (stat?.isSymbolicLink()) throw new Error(`Refusing to rewrite symlink ${file}; use a regular user policy.xml before retrying.`);
+  const existed = existsSync(file);
+  const previous = existed ? readFileSync(file, 'utf8') : '<policymap>\n</policymap>\n';
+  const next = policyWithPdfRead(previous);
+  if (next === previous) return { file, changed: false, restore() {} };
+  mkdirSync(dirname(file), { recursive: true });
+  let backup;
+  if (existed) {
+    backup = `${file}.dotenv-backup`;
+    // Keep the first pre-integration backup across subsequent runs.
+    if (!existsSync(backup)) copyFileSync(file, backup);
+  }
+  writeFileSync(file, next);
+  return {
+    file, backup, changed: true,
+    restore() { if (existed) writeFileSync(file, previous); else rmSync(file, { force: true }); },
+  };
+}
+
+export const smokeTex = String.raw`\documentclass[preview,border=0pt,varwidth,12pt]{standalone}
+\usepackage{xcolor,amsmath,amssymb,amsfonts,amscd,mathtools}
+\begin{document}
+\[\boxed{\lim_{x\to a}\frac{f(x)}{g(x)}=\lim_{x\to a}\frac{f'(x)}{g'(x)}}\]
+\end{document}
+`;
+
+export function smokePdf({ repairPolicy = false } = {}) {
+  const work = mkdtempSync(join(tmpdir(), 'dotenv-math-'));
+  try {
+    writeFileSync(join(work, 'check.tex'), smokeTex);
+    run('pdflatex', ['-no-shell-escape', '-halt-on-error', '-interaction=nonstopmode', `-output-directory=${work}`, join(work, 'check.tex')]);
+    const command = magickCommand();
+    const convert = () => {
+      run(command, ['-density', '144', `${work}/check.pdf[0]`, '-trim', join(work, 'check.png')]);
+      const png = readFileSync(join(work, 'check.png'));
+      if (!png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) || png.length < 100) {
+        throw new Error('Formula conversion did not produce a valid PNG.');
+      }
+    };
+    try { convert(); } catch (error) {
+      const detail = `${error.message}\n${error.stderr || ''}`;
+      if (!repairPolicy || !/security policy|not authorized|IsCoderAuthorized/i.test(detail)) throw error;
+      const policy = ensurePdfPolicy();
+      try {
+        convert();
+        console.log(`✓ Enabled PDF read in ${policy.file}${policy.backup ? ` (backup: ${policy.backup})` : ''}`);
+      } catch (retryError) {
+        policy.restore();
+        throw new Error(`PDF conversion is still blocked; user policy changes were rolled back. Check ImageMagick -list policy. ${retryError.message}`);
+      }
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+export function checkMarkdownDeps({ repairPolicy = false } = {}) {
+  checkNvim();
+  const missing = missingTools();
+  if (missing.length) throw new Error(`Missing Markdown dependencies: ${missing.join(', ')}`);
+  const version = run('tree-sitter', ['--version']);
+  if (!version.startsWith(`tree-sitter ${TREE_SITTER_VERSION} `) && version.trim() !== `tree-sitter ${TREE_SITTER_VERSION}`) {
+    throw new Error(`Expected tree-sitter ${TREE_SITTER_VERSION}; found ${version.trim()}. Put ~/.local/bin first in PATH and rerun make install.`);
+  }
+  smokePdf({ repairPolicy });
+  console.log('✓ Markdown system dependencies and LaTeX → PDF → PNG conversion verified.');
+}
+
+function installTreeSitter(localBin) {
+  const target = join(localBin, 'tree-sitter');
+  try {
+    if (run('tree-sitter', ['--version']).trim().split(' ')[1] === TREE_SITTER_VERSION) return;
+  } catch { /* missing */ }
+  const platformArch = { x64: 'x64', arm64: 'arm64' }[arch()];
+  if (!platformArch) throw new Error(`Unsupported tree-sitter binary architecture: ${arch()}`);
+  const work = mkdtempSync(join(tmpdir(), 'dotenv-tree-sitter-'));
+  try {
+    const asset = `tree-sitter-linux-${platformArch}.gz`;
+    const archive = join(work, asset);
+    run('curl', ['-fLsS', '--retry', '2', '-o', archive, downloadUrl(`https://github.com/tree-sitter/tree-sitter/releases/download/v${TREE_SITTER_VERSION}/${asset}`)]);
+    mkdirSync(localBin, { recursive: true });
+    const staging = join(localBin, `.tree-sitter-${process.pid}`);
+    try {
+      writeFileSync(staging, gunzipSync(readFileSync(archive)));
+      chmodSync(staging, 0o755);
+      if (run(staging, ['--version']).trim().split(' ')[1] !== TREE_SITTER_VERSION) throw new Error('tree-sitter download version mismatch');
+      renameSync(staging, target);
+    } finally {
+      rmSync(staging, { force: true });
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+export async function installMarkdownDeps() {
+  const distro = detectDistro();
+  const required = packagesFor(distro);
+  const localBin = join(homedir(), '.local', 'bin');
+  const originalPath = process.env.PATH || '';
+  process.env.PATH = `${localBin}:${originalPath}`;
+  checkNvim();
+  const missing = missingTools();
+  if (missing.length) {
+    console.log(`Installing Markdown dependencies: ${missing.join(', ')}`);
+    const privileged = (cmd, args) => run(process.getuid?.() === 0 ? cmd : 'sudo', process.getuid?.() === 0 ? args : [cmd, ...args], { stdio: 'inherit', timeout: 0 });
+    if (distro === 'debian') {
+      privileged('apt-get', ['update']);
+      privileged('apt-get', ['install', '-y', ...required]);
+    } else {
+      privileged('pacman', ['-S', '--needed', '--noconfirm', ...required]);
+    }
+  }
+  const remaining = missingTools();
+  if (remaining.length) throw new Error(`Markdown dependencies still missing: ${remaining.join(', ')}`);
+  installTreeSitter(localBin);
+  checkMarkdownDeps({ repairPolicy: true });
+  // Check the caller's original PATH, not the temporary PATH used by this run.
+  const commandPath = process.env.PATH;
+  try {
+    process.env.PATH = originalPath;
+    ensurePathInShellConfig(localBin, 'linux');
+  } finally {
+    process.env.PATH = commandPath;
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    if (process.platform !== 'linux') throw new Error('Run this tool inside WSL2 or on the Linux Neovim host.');
+    if (process.argv.includes('--check')) checkMarkdownDeps();
+    else await installMarkdownDeps();
+  } catch (error) {
+    console.error(`✗ Markdown setup failed: ${error.message}`);
+    process.exitCode = 1;
+  }
+}
