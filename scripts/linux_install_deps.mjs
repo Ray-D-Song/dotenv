@@ -6,7 +6,7 @@ import { currentOS, ensurePathInShellConfig, isWSL2, downloadUrl, installZigWith
 
 let detectedDistro = null;
 
-function detectDistro() {
+export function detectDistro() {
   if (detectedDistro) return detectedDistro;
 
   try {

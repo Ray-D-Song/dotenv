@@ -34,6 +34,9 @@ require("lazy").setup({
       import = 'editor.gitsigns'
     },
     {
+      import = 'editor.markdown'
+    },
+    {
       "manuuurino/autoread.nvim",
       cmd = "Autoread",
       opts = {},

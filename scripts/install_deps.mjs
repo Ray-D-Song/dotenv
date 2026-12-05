@@ -2,6 +2,7 @@ import { checkDeps } from './check_deps.mjs';
 import { currentOS, isWSL2 } from './utils.mjs';
 import { linuxInstallDeps } from './linux_install_deps.mjs';
 import { osxInstallDeps } from './osx_install_deps.mjs';
+import { installMarkdownDeps } from './markdown_deps.mjs';
 import { execSync } from 'child_process';
 
 /**
@@ -60,6 +61,11 @@ if (!result.allPresent) {
   await installDependencies(os, result);
 } else {
   console.log('\n✓ All dependencies are already installed! Nothing to do.\n');
+}
+
+// Run even when all legacy dependencies are already present.
+if (os === 'linux') {
+  await installMarkdownDeps();
 }
 
 /**

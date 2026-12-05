@@ -1,5 +1,7 @@
 # dotenv
 
+Markdown 与 LaTeX 图片公式现已集成到 Linux 的 `make install`：适用于 Windows Rio 连接 WSL2/远程 Linux，详见 [安装、使用与排障](docs/markdown.md)。Rio 客户端独立管理。
+
 安装配置和依赖：`make install`。使用 GitHub 下载镜像：
 
 ```sh
