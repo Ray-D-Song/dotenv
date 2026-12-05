@@ -172,7 +172,7 @@ test('TeX file fonts render with an empty OS font database', {
     process.env.FONTCONFIG_FILE = config;
     // Prove this environment reproduces the reported name-lookup failure.
     const source = join(root, 'name-lookup.tex');
-    writeFileSync(source, smokeTex.replace('\\setmathfont{latinmodern-math.otf}', '\\setmathfont{Latin Modern Math}'));
+    writeFileSync(source, smokeTex.replace('{latinmodern-math.otf}', '{Latin Modern Math}'));
     const failed = spawnSync('xelatex', ['-no-shell-escape', '-halt-on-error', '-interaction=nonstopmode', `-output-directory=${root}`, source], { encoding: 'utf8', timeout: 120000 });
     assert.notEqual(failed.status, 0);
     assert.match(failed.stdout, /Latin Modern Math.*cannot be found/);

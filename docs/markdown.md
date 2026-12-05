@@ -44,9 +44,9 @@ TeX 自带的数学字体和中文回退字体按 `latinmodern-math.otf`、`Fand
 
 ## 使用
 
-打开 `.md` 文件自动渲染标题、列表、表格、代码块、`$$…$$` 公式和本地 PNG/JPEG/GIF/WebP 图片。公式由 Snacks 处理，render-markdown 的文字公式转换已关闭，避免重复显示。公式生成时预留足够页面宽度，再按终端窗口缩放，避免长分式先被 PDF 裁掉。光标进入公式时显示源码；渲染只改变视图，不改文件。
+打开 `.md` 文件默认预览标题、列表、表格、代码块、`$$…$$` 公式和本地 PNG/JPEG/GIF/WebP 图片。公式由 Snacks 处理，render-markdown 的文字公式转换已关闭，避免重复显示。公式使用 `normalsize`，比原先默认的 `Large` 缩小约 30%，并对数学字体适度加粗（`FakeBold=1.2`），提高小字号下的可读性；生成时预留足够页面宽度，再按终端窗口缩放，避免长分式先被 PDF 裁掉。移动光标或进入插入模式都不会自动退出预览；渲染只改变视图，不改文件。
 
-- `<Space>mr` 或 `:MarkdownRenderToggle`：同步切换当前缓冲区的 Markdown、图片和公式渲染。
+- 在 Markdown 的 normal 模式下直接按 `tp`（不加空格或冒号），切换当前缓冲区的预览 / 源码视图。源码视图中照常按 `i` 编辑，完成后按 `Esc`、`tp` 返回预览；`:MarkdownRenderToggle` 也可切换。
 - 编译失败时保留公式源码，通知只显示真正错误及 `.log` / `.tex` 路径。修正公式或安装依赖后执行 `:MarkdownRenderRetry` 重试可见公式；编辑公式会生成新的缓存键，不必删除整个缓存目录。
 - `:RenderMarkdown` 系列命令仅控制 Markdown 装饰；要同步切换请用上面的命令。
 - [验收笔记](../examples/markdown-math.md) 包含原始的 9 个公式、表格和本地图片，末尾“那么：”未补写结论。
@@ -80,6 +80,7 @@ tmux show -gv allow-passthrough
 5. PDF 策略问题使用 `magick -list policy`（IM6 用 `convert -list policy`）定位；脚本无法覆盖管理员策略时会报错，不会修改系统策略。
 6. 编译错误看通知提供的 `.log` 文件末尾，例如 `tail -n 80 ~/.cache/nvim/snacks/image/<name>.log`。`Shell escape disabled` 是预期警告；真正失败原因通常从 `!` 开始。旧 `pdflatex` 缓存报 `Unicode character … not set up` 时，更新配置、检查 XeLaTeX 依赖后重启 Neovim。
 7. `make install` / 独立安装检查编译失败时会输出真正的 TeX 错误，保留失败检查的临时 `.log` 与 `.tex` 并给出路径，避免只显示命令失败。若旧模板报 `Latin Modern Math cannot be found`，更新到按 `.otf` 文件加载的模板后重试；可用 `kpsewhich latinmodern-math.otf` 和 `kpsewhich FandolSong-Regular.otf` 检查 TeX 文件查找。
+8. 图片已成功编译、源码隐藏但公式空白时，Neovim 0.11 的非阻塞 stdout 可能让 Snacks 的 stdio 写入遇到 `EAGAIN` 后丢失图片数据。本集成使用 Neovim 自带的输出通道保留完整控制序列；更新配置后重启 Neovim。Markdown 在插入模式也保持渲染，避免关闭 conceal 后源码与图片占位字符重叠；需要编辑时在 normal 模式按 `tp` 切换源码视图。
 
 ## 验收
 
@@ -93,6 +94,9 @@ Linux 端的自动检查不代表已经通过 macOS 原生或 Windows Rio 端到
 DOTENV_TEST_PLUGIN_ROOT=/path/to/test-plugins nvim --headless -u tests/minimal_init.lua \
   '+TSInstallSync markdown markdown_inline latex html' '+qa!'
 DOTENV_TEST_PLUGIN_ROOT=/path/to/test-plugins nvim --headless -u tests/minimal_init.lua -l tests/markdown.lua
+DOTENV_TEST_PLUGIN_ROOT=/path/to/test-plugins python3 tests/markdown_terminal.py
 ```
 
 测试时建议将 `XDG_CONFIG_HOME`、`XDG_DATA_HOME`、`XDG_STATE_HOME`、`XDG_CACHE_HOME` 指向临时目录，避免影响日常 Neovim 状态。测试会编译原始 9 个公式和新增 3 个 Unicode/中文公式，校验缺字警告、图片传输字节、代码块排除、失败恢复及开关不修改源码；它不验证 Windows 客户端的最终像素显示。
+
+终端写入回归检查使用独立 PTY 和 Neovim 进程，验证非阻塞输出下 32 条图片控制序列完整、有序，并覆盖 tmux 透传包装；不连接日常终端会话。

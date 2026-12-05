@@ -26,8 +26,13 @@ return {
     'MeanderingProgrammer/render-markdown.nvim',
     enabled = compatible,
     ft = 'markdown',
+    keys = {
+      { 'tp', function() require('editor.markdown_support').toggle() end, ft = 'markdown', desc = 'Toggle Markdown preview' },
+    },
     dependencies = { 'nvim-treesitter/nvim-treesitter', 'nvim-tree/nvim-web-devicons' },
     opts = {
+      render_modes = true, -- keep conceal active for Snacks images in insert mode
+      anti_conceal = { enabled = false },
       latex = { enabled = false },
       custom_handlers = {
         markdown = {
@@ -40,7 +45,7 @@ return {
       },
       win_options = {
         conceallevel = { default = 0, rendered = 2 },
-        concealcursor = { default = '', rendered = '' },
+        concealcursor = { default = '', rendered = 'nvic' },
       },
     },
     config = function(_, opts)
@@ -61,6 +66,7 @@ return {
         convert = { notify = false }, -- concise errors and source recovery in markdown_support
         math = {
           latex = {
+            font_size = 'normalsize',
             -- The default standalone text width clips long display equations
             -- before the terminal can scale them to the window width.
             tpl = table.concat(vim.fn.readfile(assert(vim.api.nvim_get_runtime_file('latex/math.tex', false)[1])), '\n'),

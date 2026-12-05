@@ -1,4 +1,13 @@
 -- Run from the repository root with tests/minimal_init.lua and installed parsers.
+local function png_width(file)
+  local fd = assert(io.open(file, 'rb'))
+  local header = fd:read(24)
+  fd:close()
+  assert(header:sub(1, 8) == '\137PNG\r\n\26\n', 'Conversion did not produce PNG')
+  local a, b, c, d = header:byte(17, 20)
+  return ((a * 256 + b) * 256 + c) * 256 + d
+end
+
 local function main()
   for _, lang in ipairs({ 'markdown', 'markdown_inline', 'latex', 'html' }) do
     assert(pcall(vim.treesitter.language.add, lang), 'Missing parser: ' .. lang)
@@ -24,6 +33,7 @@ local function main()
 
   vim.cmd.edit('examples/markdown-math.md')
   local buf = vim.api.nvim_get_current_buf()
+  assert(vim.fn.maparg('tp', 'n', false, true).buffer == 1, 'tp must be local to Markdown buffers')
   local original = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   local matches
   Snacks.image.doc.find(buf, function(found) matches = found end)
@@ -36,13 +46,20 @@ local function main()
     conversion:run()
     assert(vim.wait(30000, function() return conversion:done() end), 'Conversion timed out: ' .. i)
     assert(not conversion:error(), 'Equation ' .. i .. ': ' .. (conversion:error() or ''))
-    local fd = assert(io.open(conversion.file, 'rb'))
-    local header = fd:read(24)
-    fd:close()
-    assert(header:sub(1, 8) == '\137PNG\r\n\26\n', 'Equation did not produce PNG: ' .. i)
+    local width = png_width(conversion.file)
     if i == 4 then
-      local a, b, c, d = header:byte(17, 20)
-      assert(((a * 256 + b) * 256 + c) * 256 + d > 1200, 'Long equation was clipped by the LaTeX page width')
+      -- Compare actual pixels with the previous font size, retaining the
+      -- wide-page regression independently of the smaller preview font.
+      local large_src = vim.fn.tempname() .. '.math.tex'
+      vim.fn.writefile(vim.split(equation.content:gsub('\\normalsize', '\\Large', 1), '\n', { plain = true }), large_src)
+      local large = Snacks.image.convert.convert({ src = large_src })
+      large:run()
+      assert(vim.wait(30000, function() return large:done() end), 'Font comparison timed out')
+      assert(not large:error(), large:error())
+      local large_width = png_width(large.file)
+      vim.fn.delete(large_src)
+      assert(large_width > 1200, 'Long equation was clipped by the LaTeX page width')
+      assert(width > large_width * 0.6 and width < large_width * 0.8, 'Preview should shrink about 30% without clipping')
     end
   end
 
@@ -68,12 +85,12 @@ local function main()
   }
   vim.api.nvim_create_autocmd('BufWritePost', { buffer = buf, callback = function() saved = saved + 1 end })
   for _ = 1, 3 do
-    vim.cmd.MarkdownRenderToggle()
+    vim.cmd.normal('tp')
     assert(vim.b[buf].dotenv_markdown_render == false)
     local found
     Snacks.image.doc.find_visible(buf, function(result) found = result end)
     assert(#found == 0, 'Disabled buffer must not create new images')
-    vim.cmd.MarkdownRenderToggle()
+    vim.cmd.normal('tp')
     assert(vim.b[buf].dotenv_markdown_render == true)
   end
   assert(closed == 1 and updated == 3, 'Toggle must close placements and refresh without reattaching')
@@ -83,6 +100,7 @@ local function main()
 
   -- Regression for Unicode prime U+2032 and Chinese text in a cases formula.
   vim.cmd.edit('examples/markdown-unicode.md')
+  assert(vim.fn.maparg('tp', 'n', false, true).buffer == 1, 'tp must also attach to later Markdown buffers')
   local unicode_images
   Snacks.image.doc.find(vim.api.nvim_get_current_buf(), function(found) unicode_images = found end)
   assert(vim.wait(10000, function() return unicode_images ~= nil end))
@@ -130,6 +148,21 @@ local function main()
     for _, placement in pairs(instance.imgs) do if not placement:ready() then return false end end
     return true
   end), 'Retry must recover after correcting an equation')
+
+  assert(vim.wait(1000, function() return vim.wo.concealcursor == 'nvic' end), 'Preview must conceal the cursor line')
+  vim.api.nvim_win_set_cursor(0, { 4, 0 })
+  vim.api.nvim_exec_autocmds('CursorMoved', { buffer = bad_buf })
+  for _, placement in pairs(instance.imgs) do
+    assert(not placement.hidden, 'Moving onto a formula must keep its preview visible')
+  end
+  local edited = vim.api.nvim_buf_get_lines(bad_buf, 0, -1, false)
+  local modified = vim.bo.modified
+  vim.cmd.normal('tp')
+  assert(vim.b[bad_buf].dotenv_markdown_render == false and not next(instance.imgs), 'tp must show source and remove images')
+  assert(#vim.api.nvim_buf_get_extmarks(bad_buf, Snacks.image.placement.ns, 0, -1, {}) == 0, 'Source view must not retain conceal marks')
+  vim.cmd.normal('tp')
+  assert(vim.wait(10000, function() return vim.tbl_count(instance.imgs) == 2 end), 'tp must restore formula previews')
+  assert(vim.deep_equal(edited, vim.api.nvim_buf_get_lines(bad_buf, 0, -1, false)) and vim.bo.modified == modified)
   vim.notify = notify
   support.instances[bad_buf] = nil
   vim.bo.modified = false
@@ -166,9 +199,10 @@ local function main()
 
   vim.cmd('enew!')
   vim.bo.filetype = 'lua'
+  assert(vim.fn.maparg('tp', 'n') == '', 'tp must not override motions in other filetypes')
   support.toggle()
   assert(vim.b.dotenv_markdown_render == nil, 'Other filetypes must be unaffected')
-  print('PASS: 9 original + 3 Unicode/Chinese equations, streamed PNG, toggles, failure source recovery and retry')
+  print('PASS: smaller formulas, cursor-stable preview, buffer-local tp, 12 equations, PNG transfer and failure recovery')
 end
 
 local ok, err = xpcall(main, debug.traceback)

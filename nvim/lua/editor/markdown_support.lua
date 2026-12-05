@@ -135,6 +135,13 @@ function M.setup(snacks)
   if M.did_setup then return end
   M.did_setup = true
   local terminal = require('snacks.image.terminal')
+  if not vim.api.nvim_ui_send and vim.uv.guess_handle(1) == 'tty' then
+    -- Use Nvim's queued output, like its OSC 52 provider, to handle EAGAIN.
+    terminal.write = function(data)
+      data = terminal.transform and terminal.transform(data) or data
+      vim.api.nvim_chan_send(vim.v.stderr, data)
+    end
+  end
   table.insert(terminal.envs(), {
     name = 'rio', terminal = 'rio', supported = true, placeholders = true,
   })
@@ -254,7 +261,7 @@ function M.toggle()
   elseif next_enabled and package.loaded['snacks.image.doc'] then
     require('snacks.image.doc').attach(buf)
   end
-  vim.notify('Markdown rendering ' .. (next_enabled and 'enabled' or 'disabled'))
+  vim.notify('Markdown ' .. (next_enabled and 'preview' or 'source'))
 end
 
 function M.commands()
@@ -266,7 +273,6 @@ function M.commands()
       if enabled(buf) then instance:update() end
     end
   end, { desc = 'Retry visible formulas after fixing input or dependencies' })
-  vim.keymap.set('n', '<leader>mr', M.toggle, { desc = 'Toggle Markdown rendering' })
 end
 
 return M
