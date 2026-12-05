@@ -36,6 +36,8 @@ macOS 需要 Xcode Command Line Tools 的 clang。缺少时脚本停止并提示
 
 Snacks 的公式编译使用 TeX Live 的 **XeLaTeX**，配合 `unicode-math` 和 `xeCJK` 支持 Unicode 撇号 `′` / `″` / `‴`、数学符号和中文说明，不需要改写笔记源码。macOS 优先使用苹方，Linux 使用 Noto Serif CJK SC，并提供 TeX Live Fandol 字体回退。Linux 安装同时包含 XeTeX、中文宏包和 Noto CJK 字体；已有安装升级时重跑 `node scripts/markdown_deps.mjs`。
 
+TeX 自带的数学字体和中文回退字体按 `latinmodern-math.otf`、`FandolSong-Regular.otf` 文件名加载，由 TeX 的 kpathsea 查找，不要求在 macOS Font Book / 系统字体目录中注册这些字体。安装检查也会确认这两个字体文件存在。
+
 安装检查与 Neovim 共用 `nvim/latex/math.tex` 模板，并实际编译带中文和 Unicode 撇号的公式，检查缺字警告。独立 `$$` 块会补充跨 Markdown 节点识别，避免公式中独占一行的 `=` 被当成标题而漏掉公式；代码块内的示例与未闭合公式保持源码。
 
 安装脚本实际编译测试公式并把 PDF 转成 PNG，失败时返回非零状态。如果 ImageMagick 的策略禁止读取 PDF，脚本只在当前用户配置中补充 PDF **读取**许可，保留其他规则，备份已有文件为 `policy.xml.dotenv-backup`；不改系统策略。修复后再次转换，仍失败时恢复原配置。
@@ -77,6 +79,7 @@ tmux show -gv allow-passthrough
 4. 先在 Rio → WSL2 或直接 SSH 的 Neovim 打开验收笔记，再加入 tmux。直连成功但 tmux 失败时检查版本和 passthrough；只显示源码时先检查终端检测、工具和 parser，不要设置全局强制显示。
 5. PDF 策略问题使用 `magick -list policy`（IM6 用 `convert -list policy`）定位；脚本无法覆盖管理员策略时会报错，不会修改系统策略。
 6. 编译错误看通知提供的 `.log` 文件末尾，例如 `tail -n 80 ~/.cache/nvim/snacks/image/<name>.log`。`Shell escape disabled` 是预期警告；真正失败原因通常从 `!` 开始。旧 `pdflatex` 缓存报 `Unicode character … not set up` 时，更新配置、检查 XeLaTeX 依赖后重启 Neovim。
+7. `make install` / 独立安装检查编译失败时会输出真正的 TeX 错误，保留失败检查的临时 `.log` 与 `.tex` 并给出路径，避免只显示命令失败。若旧模板报 `Latin Modern Math cannot be found`，更新到按 `.otf` 文件加载的模板后重试；可用 `kpsewhich latinmodern-math.otf` 和 `kpsewhich FandolSong-Regular.otf` 检查 TeX 文件查找。
 
 ## 验收
 

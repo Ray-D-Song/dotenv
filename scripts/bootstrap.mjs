@@ -68,7 +68,12 @@ if (!result.allPresent) {
 }
 
 if (os === 'linux' || os === 'mac') {
-  await installMarkdownDeps();
+  try {
+    await installMarkdownDeps();
+  } catch (error) {
+    console.error(`✗ Markdown setup failed: ${error.message}`);
+    process.exit(1);
+  }
 }
 
 // 2. Check and install Nerd Font

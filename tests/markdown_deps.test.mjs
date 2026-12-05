@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, symlinkSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { packagesFor, policyWithPdfRead, ensurePdfPolicy, smokePdf, treeSitterAsset, markdownPaths, markdownPath, installMacPackages, latexFiles } from '../scripts/markdown_deps.mjs';
+import { packagesFor, policyWithPdfRead, ensurePdfPolicy, smokePdf, smokeTex, treeSitterAsset, markdownPaths, markdownPath, installMacPackages, latexFiles } from '../scripts/markdown_deps.mjs';
 
 test('supported distros receive the LaTeX/PDF toolchain and unsupported distros fail', () => {
   assert.ok(packagesFor('debian').includes('texlive-latex-extra'));
@@ -133,6 +133,55 @@ test('user policy symlinks never rewrite their target', () => {
     assert.throws(() => ensurePdfPolicy(root), /symlink/);
     assert.equal(readFileSync(target, 'utf8'), '<policymap>\n</policymap>\n');
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('compiler failures report the actual error and retain the diagnostic files', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dotenv-compile-error-'));
+  try {
+    const compiler = join(root, 'xelatex');
+    writeFileSync(compiler, `#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in -output-directory=*) workdir="\${arg#*=}" ;; esac
+done
+printf '%s\\n' 'Loading packages...' '! Package fontspec Error:' '(fontspec) The font "Latin Modern Math" cannot be found.' > "$workdir/check.log"
+exit 1
+`);
+    chmodSync(compiler, 0o755);
+    const moduleUrl = new URL('../scripts/markdown_deps.mjs', import.meta.url).href;
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import {smokePdf} from ${JSON.stringify(moduleUrl)};
+      try { smokePdf(); } catch (error) { console.error(error.message); process.exitCode = 1; }
+    `], { env: { ...process.env, PATH: root, TMPDIR: root }, encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Latin Modern Math.*cannot be found/);
+    assert.doesNotMatch(result.stderr, /Loading packages|node:internal/);
+    const log = result.stderr.match(/Log: ([^\n]+)/)?.[1];
+    assert.ok(log && existsSync(log), 'Reported log must survive cleanup');
+    assert.ok(existsSync(join(log, '..', 'check.tex')));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('TeX file fonts render with an empty OS font database', {
+  skip: process.env.DOTENV_INTEGRATION_TESTS !== '1' || process.platform !== 'linux',
+}, () => {
+  const root = mkdtempSync(join(tmpdir(), 'dotenv-font-files-'));
+  const previous = process.env.FONTCONFIG_FILE;
+  try {
+    const config = join(root, 'fonts.conf');
+    writeFileSync(config, `<?xml version="1.0"?><fontconfig><cachedir>${root}/cache</cachedir></fontconfig>`);
+    process.env.FONTCONFIG_FILE = config;
+    // Prove this environment reproduces the reported name-lookup failure.
+    const source = join(root, 'name-lookup.tex');
+    writeFileSync(source, smokeTex.replace('\\setmathfont{latinmodern-math.otf}', '\\setmathfont{Latin Modern Math}'));
+    const failed = spawnSync('xelatex', ['-no-shell-escape', '-halt-on-error', '-interaction=nonstopmode', `-output-directory=${root}`, source], { encoding: 'utf8', timeout: 120000 });
+    assert.notEqual(failed.status, 0);
+    assert.match(failed.stdout, /Latin Modern Math.*cannot be found/);
+    // The shared template must resolve both math and Fandol fonts as TeX files.
+    smokePdf();
+  } finally {
+    if (previous === undefined) delete process.env.FONTCONFIG_FILE; else process.env.FONTCONFIG_FILE = previous;
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('real PDF denial is repaired per user and repeated conversion succeeds', { skip: process.env.DOTENV_INTEGRATION_TESTS !== '1' }, () => {
