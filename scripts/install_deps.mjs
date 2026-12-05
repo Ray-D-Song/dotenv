@@ -64,7 +64,7 @@ if (!result.allPresent) {
 }
 
 // Run even when all legacy dependencies are already present.
-if (os === 'linux') {
+if (os === 'linux' || os === 'mac') {
   await installMarkdownDeps();
 }
 

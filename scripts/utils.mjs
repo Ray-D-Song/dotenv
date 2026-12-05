@@ -62,15 +62,16 @@ export function isDirInPath(dir) {
  * Adds a directory to the user's shell config if not already in PATH
  * @param {string} dir - Directory to add to PATH
  * @param {OSType} os - The operating system type
+ * @param {{prepend?: boolean}} [options] - Append fallback paths without shadowing user-selected tools
  * @returns {boolean} True if the directory was added to shell config
  */
-export function ensurePathInShellConfig(dir, os) {
+export function ensurePathInShellConfig(dir, os, { prepend = true } = {}) {
   if (isDirInPath(dir)) {
     return false;
   }
 
   const home = homedir();
-  const shellConfigLine = `\nexport PATH="${dir}:$PATH"\n`;
+  const shellConfigLine = prepend ? `\nexport PATH="${dir}:$PATH"\n` : `\nexport PATH="$PATH:${dir}"\n`;
 
   // Shell config files to check, in order of preference
   const shellConfigs = {

@@ -1,10 +1,10 @@
 # Markdown 与数学笔记
 
-架构：Windows 终端（Rio）→ WSL2 或 SSH Linux → Neovim。所有插件、parser、LaTeX 和图片转换工具都安装在 **运行 Neovim 的 Linux 主机**。Linux 上不需要安装 Rio。
+支持 Windows 终端（Rio）→ WSL2 / SSH Linux，以及 macOS 终端 → 本机 / 远程 Neovim。所有插件、parser、LaTeX 和图片转换工具都安装在 **运行 Neovim 的主机**；仅用于 SSH 连接的客户端不需要安装服务端工具链。终端客户端独立管理。
 
 ## 安装
 
-支持 Debian/Ubuntu 和 Arch 系 Linux。使用普通用户运行，系统包安装时由脚本调用 sudo：
+支持 Debian/Ubuntu、Arch 系 Linux，以及 Intel / Apple Silicon macOS。使用普通用户运行；Linux 系统包安装时由脚本调用 sudo，macOS 使用已有 Homebrew 安装流程：
 
 ```sh
 make install
@@ -12,11 +12,15 @@ make install
 make proxy-install
 ```
 
-安装现在包含 TeX Live、ImageMagick、Ghostscript、C 编译器和 tree-sitter CLI 0.25.10。TeX Live 占用空间较多，但安装完成后公式编译不再临时联网下载宏包。`scripts/bootstrap.mjs` 使用相同的依赖安装实现。若只需重试本次新增的 Linux 依赖：
+安装现在包含 TeX Live、ImageMagick、Ghostscript、C 编译工具和 tree-sitter CLI 0.25.10。TeX Live 占用空间较多，但安装完成后公式编译不再临时联网下载宏包。`scripts/bootstrap.mjs` 在 Linux 和 macOS 都接入相同的 Markdown 依赖安装实现。若只需重试本次新增的依赖：
 
 ```sh
 node scripts/markdown_deps.mjs
 ```
+
+macOS 缺少图片/公式工具时通过 `brew install imagemagick ghostscript texlive` 补齐对应的缺失组件，不用 sudo 运行 brew。该 TeX Live formula 含完整宏包数据，安装体积较大。已有宏包齐全的 MacTeX/TeX Live 会复用；脚本识别 `/Library/TeX/texbin`，不会仅因它未出现在当前 PATH 而重复安装 TeX。
+
+macOS 需要 Xcode Command Line Tools 的 clang。缺少时脚本停止并提示先运行 `xcode-select --install`，完成系统安装后重试。脚本识别 `/opt/homebrew/bin`、`/usr/local/bin`，将缺少的工具路径写入现有 shell 配置；固定版本的 tree-sitter 安装在 `~/.local/bin` 并优先于 Homebrew 的其他版本。Apple Silicon / Intel 分别下载对应的 macOS 二进制。
 
 需要 **Neovim 0.11.x**。本集成固定 nvim-treesitter 的旧 `master` API，支持 0.11、不支持 0.12；不要单独把 parser 管理器切换到新 `main` 分支。低于或高于该范围时安装检查会失败，插件集成会禁用。`make update-nvim` 仍下载上游最新版本，升级前检查其版本；未来迁移 0.12 需要同时迁移 parser 配置。
 
@@ -46,6 +50,8 @@ Snacks 当前上游尚未内置 Rio 识别；本仓库将 Rio 识别、数据流
 
 本集成不安装 Mermaid、视频或 Typst 工具，相关 health 提示不影响 Markdown/LaTeX。远程 Linux 没有 `kitty`、`wezterm` 或 `ghostty` 客户端程序也是正常的；判断图片能力看终端检测和 placeholders 结果，而不是服务器能否找到客户端可执行文件。
 
+macOS 本机使用同一套渲染和开关。图片公式需要 Rio、Kitty 或 Ghostty 等具备相应 placeholders 支持的终端；macOS Terminal.app / Alacritty 不满足该要求时继续显示公式源码。默认安装流程不会替换你的终端客户端。
+
 ## WSL2、SSH 与 tmux
 
 图片统一以数据流传输，Windows 不需要访问 Linux 缓存路径，也不需要共享目录或开启 X11 转发。Rio 的版本与配置由 Windows 客户端独立管理；需要支持 Kitty graphics 的 Unicode placeholders。Windows Rio 推荐使用新版完整 MSI/ZIP，保留随包提供的 ConPTY 文件。
@@ -61,17 +67,17 @@ tmux show -gv allow-passthrough
 
 ## 检查与排障
 
-1. Linux 编译/转换：`node scripts/markdown_deps.mjs --check`。检查 Neovim、宏包、工具版本和实际 PNG；该命令不安装软件、不修改策略。
-2. Neovim：`:checkhealth nvim-treesitter`、`:checkhealth snacks`。确认四个 parser 已安装、终端识别为 Rio、支持 placeholders。公式转换错误会显示通知。
+1. Linux / macOS 编译转换：`node scripts/markdown_deps.mjs --check`。检查 Neovim、宏包、工具版本和实际 PNG；该命令不安装软件、不修改策略。
+2. Neovim：`:checkhealth nvim-treesitter`、`:checkhealth snacks`。确认四个 parser 已安装、终端正确识别为 Rio / Kitty / Ghostty 并支持 placeholders。公式转换错误会显示通知。
 3. 图片诊断：`:lua print(vim.inspect(Snacks.image.terminal.env()))`；`remote = true` 是预期行为，表示使用数据流，与是否通过 SSH 登录无关。
 4. 先在 Rio → WSL2 或直接 SSH 的 Neovim 打开验收笔记，再加入 tmux。直连成功但 tmux 失败时检查版本和 passthrough；只显示源码时先检查终端检测、工具和 parser，不要设置全局强制显示。
 5. PDF 策略问题使用 `magick -list policy`（IM6 用 `convert -list policy`）定位；脚本无法覆盖管理员策略时会报错，不会修改系统策略。
 
 ## 验收
 
-分别在 WSL2、SSH 和 tmux 中检查：9 个公式（复杂分式、极限、导数、外框）和图片完整显示，源码可编辑；上下滚动、分屏、缩放、明暗主题切换和反复切换渲染后没有残留；保存前后源码不因渲染改变。
+分别在 macOS 本机、WSL2、SSH 和 tmux 中检查：9 个公式（复杂分式、极限、导数、外框）和图片完整显示，源码可编辑；上下滚动、分屏、缩放、明暗主题切换和反复切换渲染后没有残留；保存前后源码不因渲染改变。
 
-Linux 端的自动检查不代表已经通过 Windows Rio 端到端验收。原笔记的数学说明按原文保留，未补充洛必达法则的适用条件。
+Linux 端的自动检查不代表已经通过 macOS 原生或 Windows Rio 端到端验收。原笔记的数学说明按原文保留，未补充洛必达法则的适用条件。
 
 开发验证：`node --test tests/markdown_deps.test.mjs`；已安装 TeX/ImageMagick 时加 `DOTENV_INTEGRATION_TESTS=1`，验证真实 PDF 禁读和用户策略修复。Neovim 集成检查：将 lazy.nvim 和四个依赖插件按锁文件版本检出到独立目录（目录名使用仓库名），然后在仓库根目录运行：
 

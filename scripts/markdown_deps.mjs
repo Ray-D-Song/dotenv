@@ -12,11 +12,41 @@ export const latexFiles = ['standalone.cls', 'varwidth.sty', 'preview.sty', 'xco
 const packages = {
   debian: ['imagemagick', 'ghostscript', 'texlive-latex-extra', 'texlive-latex-recommended', 'texlive-fonts-recommended', 'build-essential', 'curl', 'tar', 'git'],
   arch: ['imagemagick', 'ghostscript', 'texlive-latex', 'texlive-latexextra', 'texlive-latexrecommended', 'texlive-fontsrecommended', 'texlive-mathscience', 'base-devel', 'curl', 'tar', 'git'],
+  mac: ['imagemagick', 'ghostscript', 'texlive', 'curl', 'git'],
 };
 
 export function packagesFor(distro) {
-  if (!packages[distro]) throw new Error('Markdown dependencies support Debian/Ubuntu and Arch Linux only.');
+  if (!packages[distro]) throw new Error('Markdown dependencies support Debian/Ubuntu, Arch Linux and macOS only.');
   return [...packages[distro]];
+}
+
+export function treeSitterAsset(platform = process.platform, architecture = arch()) {
+  const system = { linux: 'linux', darwin: 'macos' }[platform];
+  const cpu = { x64: 'x64', arm64: 'arm64' }[architecture];
+  if (!system || !cpu) throw new Error(`Unsupported tree-sitter platform: ${platform}/${architecture}`);
+  return `tree-sitter-${system}-${cpu}.gz`;
+}
+
+export function markdownPaths({ platform = process.platform, architecture = arch(), home = homedir(), exists = existsSync } = {}) {
+  const dirs = [join(home, '.local', 'bin')];
+  if (platform === 'darwin') {
+    // Cover Apple Silicon, Intel/Rosetta and existing MacTeX installations.
+    const brewDirs = architecture === 'arm64' ? ['/opt/homebrew/bin', '/usr/local/bin'] : ['/usr/local/bin', '/opt/homebrew/bin'];
+    dirs.push(...brewDirs.filter(exists));
+    if (exists('/Library/TeX/texbin')) dirs.push('/Library/TeX/texbin');
+  }
+  return dirs;
+}
+
+export function markdownPath(current = process.env.PATH || '', options = {}) {
+  const [localBin, ...fallbacks] = markdownPaths(options);
+  // Keep user-selected Neovim/mise precedence. Only the pinned CLI directory
+  // takes precedence; standard Homebrew/MacTeX locations fill missing paths.
+  return [...new Set([localBin, ...current.split(':'), ...fallbacks])].join(':');
+}
+
+function withMarkdownPath() {
+  process.env.PATH = markdownPath();
 }
 
 function run(command, args, options = {}) {
@@ -40,6 +70,29 @@ function missingTools() {
     try { if (!run('kpsewhich', [file]).trim()) missing.push(file); } catch { missing.push(file); }
   }
   return missing;
+}
+
+function checkMacCompiler(exec = run) {
+  try { exec('xcrun', ['--find', 'clang']); } catch {
+    throw new Error('macOS requires Xcode Command Line Tools. Run xcode-select --install, complete installation, then retry.');
+  }
+}
+
+// Injectable executor lets Linux CI verify the macOS dispatch without running
+// Homebrew or pretending to have performed a native macOS installation.
+export function installMacPackages(missing, exec = run) {
+  checkMacCompiler(exec);
+  const needed = new Set();
+  for (const tool of missing) {
+    if (tool === 'ImageMagick') needed.add('imagemagick');
+    else if (tool === 'gs') needed.add('ghostscript');
+    else if (['pdflatex', 'kpsewhich', ...latexFiles].includes(tool)) needed.add('texlive');
+    else if (['curl', 'git'].includes(tool)) needed.add(tool);
+  }
+  if (needed.size) {
+    exec('brew', ['install', ...needed], { stdio: 'inherit', timeout: 0 });
+  }
+  return [...needed];
 }
 
 export function checkNvim() {
@@ -120,6 +173,8 @@ export function smokePdf({ repairPolicy = false } = {}) {
 }
 
 export function checkMarkdownDeps({ repairPolicy = false } = {}) {
+  withMarkdownPath();
+  if (process.platform === 'darwin') checkMacCompiler();
   checkNvim();
   const missing = missingTools();
   if (missing.length) throw new Error(`Missing Markdown dependencies: ${missing.join(', ')}`);
@@ -136,11 +191,9 @@ function installTreeSitter(localBin) {
   try {
     if (run('tree-sitter', ['--version']).trim().split(' ')[1] === TREE_SITTER_VERSION) return;
   } catch { /* missing */ }
-  const platformArch = { x64: 'x64', arm64: 'arm64' }[arch()];
-  if (!platformArch) throw new Error(`Unsupported tree-sitter binary architecture: ${arch()}`);
+  const asset = treeSitterAsset();
   const work = mkdtempSync(join(tmpdir(), 'dotenv-tree-sitter-'));
   try {
-    const asset = `tree-sitter-linux-${platformArch}.gz`;
     const archive = join(work, asset);
     run('curl', ['-fLsS', '--retry', '2', '-o', archive, downloadUrl(`https://github.com/tree-sitter/tree-sitter/releases/download/v${TREE_SITTER_VERSION}/${asset}`)]);
     mkdirSync(localBin, { recursive: true });
@@ -159,14 +212,23 @@ function installTreeSitter(localBin) {
 }
 
 export async function installMarkdownDeps() {
-  const distro = detectDistro();
+  if (!['linux', 'darwin'].includes(process.platform)) throw new Error('Run this tool on macOS, inside WSL2 or on the Linux Neovim host.');
+  const distro = process.platform === 'darwin' ? 'mac' : detectDistro();
   const required = packagesFor(distro);
   const localBin = join(homedir(), '.local', 'bin');
   const originalPath = process.env.PATH || '';
-  process.env.PATH = `${localBin}:${originalPath}`;
+  withMarkdownPath();
   checkNvim();
   const missing = missingTools();
-  if (missing.length) {
+  let texliveBin;
+  if (distro === 'mac') {
+    const installed = installMacPackages(missing);
+    if (installed.includes('texlive')) {
+      // A pre-existing minimal BasicTeX must not shadow the full installation.
+      texliveBin = join(run('brew', ['--prefix', 'texlive']).trim(), 'bin');
+      process.env.PATH = `${localBin}:${texliveBin}:${process.env.PATH}`;
+    }
+  } else if (missing.length) {
     console.log(`Installing Markdown dependencies: ${missing.join(', ')}`);
     const privileged = (cmd, args) => run(process.getuid?.() === 0 ? cmd : 'sudo', process.getuid?.() === 0 ? args : [cmd, ...args], { stdio: 'inherit', timeout: 0 });
     if (distro === 'debian') {
@@ -184,7 +246,9 @@ export async function installMarkdownDeps() {
   const commandPath = process.env.PATH;
   try {
     process.env.PATH = originalPath;
-    ensurePathInShellConfig(localBin, 'linux');
+    for (const dir of [...markdownPaths(), ...(texliveBin ? [texliveBin] : [])]) {
+      ensurePathInShellConfig(dir, distro === 'mac' ? 'mac' : 'linux', { prepend: dir === localBin || dir === texliveBin });
+    }
   } finally {
     process.env.PATH = commandPath;
   }
@@ -192,7 +256,7 @@ export async function installMarkdownDeps() {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    if (process.platform !== 'linux') throw new Error('Run this tool inside WSL2 or on the Linux Neovim host.');
+    if (!['linux', 'darwin'].includes(process.platform)) throw new Error('Run this tool on macOS, inside WSL2 or on the Linux Neovim host.');
     if (process.argv.includes('--check')) checkMarkdownDeps();
     else await installMarkdownDeps();
   } catch (error) {
