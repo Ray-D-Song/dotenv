@@ -37,6 +37,9 @@ require("lazy").setup({
       import = 'editor.markdown'
     },
     {
+      import = 'editor.auto-session'
+    },
+    {
       "manuuurino/autoread.nvim",
       cmd = "Autoread",
       opts = {},
@@ -112,7 +115,7 @@ require("lazy").setup({
             vim.defer_fn(function()
               local api = require("nvim-tree.api")
               if not api.tree.is_visible() then
-                api.tree.open()
+                api.tree.toggle({ focus = false })
               end
             end, 100)
           end,
@@ -144,7 +147,7 @@ require("lazy").setup({
                 -- Only try to open if there's no existing nvim-tree buffer
                 if not has_nvim_tree_buf then
                   reopening = true
-                  api.tree.open()
+                  api.tree.toggle({ focus = false })
                   vim.defer_fn(function()
                     reopening = false
                   end, 200)
@@ -171,7 +174,11 @@ require("lazy").setup({
 
             -- If trying to close the last non-nvim-tree window, prevent quit
             if #wins - #tree_wins <= 1 then
-              vim.cmd("qa!")
+              -- Preserve normal unsaved-buffer checks and explicit forced quits.
+              for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+                if vim.bo[buf].modified then return end
+              end
+              vim.cmd("qa")
             end
           end,
         })
