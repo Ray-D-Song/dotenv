@@ -1,0 +1,21 @@
+\documentclass[preview,border=1pt,varwidth=100cm,12pt]{standalone}
+\usepackage{${packages}}
+\usepackage{fontspec,unicode-math}
+\usepackage[CJKmath=true]{xeCJK}
+\setmathfont{Latin Modern Math}
+\IfFontExistsTF{PingFang SC}{
+  \setCJKmainfont{PingFang SC}
+  \setCJKmathfont{PingFang SC}
+}{\IfFontExistsTF{Noto Serif CJK SC}{
+  \setCJKmainfont{Noto Serif CJK SC}
+  \setCJKmathfont{Noto Serif CJK SC}
+}{\IfFontExistsTF{FandolSong-Regular}{
+  \setCJKmainfont{FandolSong-Regular}
+  \setCJKmathfont{FandolSong-Regular}
+}{\PackageError{dotenv-math}{No supported Chinese font found}{Install Noto Serif CJK SC or the TeX Live Fandol fonts.}}}}
+\begin{document}
+${header}
+{ \${font_size} \selectfont
+  \color[HTML]{${color}}
+${content}}
+\end{document}

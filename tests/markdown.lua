@@ -81,6 +81,59 @@ local function main()
   assert(vim.deep_equal(original, vim.api.nvim_buf_get_lines(buf, 0, -1, false)), 'Source changed')
   support.instances[buf] = nil
 
+  -- Regression for Unicode prime U+2032 and Chinese text in a cases formula.
+  vim.cmd.edit('examples/markdown-unicode.md')
+  local unicode_images
+  Snacks.image.doc.find(vim.api.nvim_get_current_buf(), function(found) unicode_images = found end)
+  assert(vim.wait(10000, function() return unicode_images ~= nil end))
+  assert(#unicode_images == 3, 'Expected three Unicode/Chinese equations')
+  for _, equation in ipairs(unicode_images) do
+    local job = Snacks.image.convert.convert({ src = equation.src })
+    assert(job.steps[1].cmd.cmd.cmd == 'xelatex', 'Unicode formulas must use XeLaTeX')
+    job:run()
+    assert(vim.wait(30000, function() return job:done() end))
+    assert(job:ready(), job:error())
+    local log = table.concat(vim.fn.readfile(equation.src:gsub('%.tex$', '.log')), '\n')
+    assert(not log:find('Missing character:', 1, true), 'Unicode or Chinese glyphs were silently dropped')
+  end
+
+  -- Exercise real placement failure, rather than merely checking a return code.
+  vim.cmd.enew()
+  vim.bo.filetype = 'markdown'
+  local bad_buf = vim.api.nvim_get_current_buf()
+  local raw = { '# Failure regression', '', '$$', 'x^2', '$$', '', '$$', '\\DefinitelyNotADefinedMathCommand{x}', '$$' }
+  vim.api.nvim_buf_set_lines(bad_buf, 0, -1, false, raw)
+  vim.bo.modified = false
+  local bad_matches
+  Snacks.image.doc.find(bad_buf, function(found) bad_matches = found end)
+  assert(vim.wait(10000, function() return bad_matches ~= nil end))
+  local failed_src = bad_matches[2].src
+  local notifications, notify = {}, vim.notify
+  vim.notify = function(msg) notifications[#notifications + 1] = msg end
+  local instance = Snacks.image.inline.new(bad_buf)
+  assert(vim.wait(30000, function()
+    return support.failed[failed_src] and vim.tbl_count(instance.imgs) == 1
+      and next(instance.imgs) and select(2, next(instance.imgs)):ready()
+  end), 'Failed formula must release its placement while valid formula still renders')
+  for _, placement in pairs(instance.imgs) do assert(placement.img.src ~= failed_src) end
+  assert(vim.deep_equal(raw, vim.api.nvim_buf_get_lines(bad_buf, 0, -1, false)) and not vim.bo.modified)
+  assert(#notifications == 1 and notifications[1]:find('Undefined control sequence', 1, true))
+  assert(notifications[1]:find('Log:', 1, true) and #notifications[1] < 1200, 'Report the actual error, not pages of package loading')
+  local found
+  Snacks.image.doc.find_visible(bad_buf, function(images) found = images end)
+  assert(vim.wait(10000, function() return found ~= nil end))
+  assert(#found == 1, 'Do not repeatedly retry a failed formula on every cursor movement')
+  vim.api.nvim_buf_set_lines(bad_buf, 7, 8, false, { 'y^2' })
+  vim.cmd.MarkdownRenderRetry()
+  assert(vim.wait(30000, function()
+    if next(support.failed) or vim.tbl_count(instance.imgs) ~= 2 then return false end
+    for _, placement in pairs(instance.imgs) do if not placement:ready() then return false end end
+    return true
+  end), 'Retry must recover after correcting an equation')
+  vim.notify = notify
+  support.instances[bad_buf] = nil
+  vim.bo.modified = false
+
   -- Code examples and incomplete blocks must stay literal. The boxed equation
   -- deliberately contains a standalone '=' which CommonMark treats as a title.
   vim.cmd.enew()
@@ -115,7 +168,7 @@ local function main()
   vim.bo.filetype = 'lua'
   support.toggle()
   assert(vim.b.dotenv_markdown_render == nil, 'Other filetypes must be unaffected')
-  print('PASS: 9 formulas, local image, Rio/WezTerm fallback, streamed PNG, buffer toggles, unchanged source')
+  print('PASS: 9 original + 3 Unicode/Chinese equations, streamed PNG, toggles, failure source recovery and retry')
 end
 
 local ok, err = xpcall(main, debug.traceback)

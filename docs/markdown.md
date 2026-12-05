@@ -34,7 +34,9 @@ macOS 需要 Xcode Command Line Tools 的 clang。缺少时脚本停止并提示
 
 新插件和构建工具需要联网下载；`--proxy` 仅处理仓库安装脚本中的 GitHub 文件下载，不修改 Lazy/Git 的全局网络配置。第一次 parser 安装后，日常查看本地笔记不需要联网。
 
-Snacks 的公式编译固定使用系统 `pdflatex`，即使系统另有 Tectonic 也不会切换到它。独立 `$$` 块会补充跨 Markdown 节点识别，避免公式中独占一行的 `=` 被当成标题而漏掉公式；代码块内的示例与未闭合公式保持源码。
+Snacks 的公式编译使用 TeX Live 的 **XeLaTeX**，配合 `unicode-math` 和 `xeCJK` 支持 Unicode 撇号 `′` / `″` / `‴`、数学符号和中文说明，不需要改写笔记源码。macOS 优先使用苹方，Linux 使用 Noto Serif CJK SC，并提供 TeX Live Fandol 字体回退。Linux 安装同时包含 XeTeX、中文宏包和 Noto CJK 字体；已有安装升级时重跑 `node scripts/markdown_deps.mjs`。
+
+安装检查与 Neovim 共用 `nvim/latex/math.tex` 模板，并实际编译带中文和 Unicode 撇号的公式，检查缺字警告。独立 `$$` 块会补充跨 Markdown 节点识别，避免公式中独占一行的 `=` 被当成标题而漏掉公式；代码块内的示例与未闭合公式保持源码。
 
 安装脚本实际编译测试公式并把 PDF 转成 PNG，失败时返回非零状态。如果 ImageMagick 的策略禁止读取 PDF，脚本只在当前用户配置中补充 PDF **读取**许可，保留其他规则，备份已有文件为 `policy.xml.dotenv-backup`；不改系统策略。修复后再次转换，仍失败时恢复原配置。
 
@@ -43,8 +45,10 @@ Snacks 的公式编译固定使用系统 `pdflatex`，即使系统另有 Tectoni
 打开 `.md` 文件自动渲染标题、列表、表格、代码块、`$$…$$` 公式和本地 PNG/JPEG/GIF/WebP 图片。公式由 Snacks 处理，render-markdown 的文字公式转换已关闭，避免重复显示。公式生成时预留足够页面宽度，再按终端窗口缩放，避免长分式先被 PDF 裁掉。光标进入公式时显示源码；渲染只改变视图，不改文件。
 
 - `<Space>mr` 或 `:MarkdownRenderToggle`：同步切换当前缓冲区的 Markdown、图片和公式渲染。
+- 编译失败时保留公式源码，通知只显示真正错误及 `.log` / `.tex` 路径。修正公式或安装依赖后执行 `:MarkdownRenderRetry` 重试可见公式；编辑公式会生成新的缓存键，不必删除整个缓存目录。
 - `:RenderMarkdown` 系列命令仅控制 Markdown 装饰；要同步切换请用上面的命令。
 - [验收笔记](../examples/markdown-math.md) 包含原始的 9 个公式、表格和本地图片，末尾“那么：”未补写结论。
+- [Unicode 与中文验收](../examples/markdown-unicode.md) 覆盖带 `′` 的曲线公式、中文 cases 说明和 Unicode 数学符号。
 
 Snacks 当前上游尚未内置 Rio 识别；本仓库将 Rio 识别、数据流传输和文档开关集中封装，并随插件锁文件固定版本。没有使用全局 `TERM` 伪装。无图片支持的终端继续显示 Markdown 排版和 LaTeX 源码，不强制发图，不自动打开浏览器。
 
@@ -72,6 +76,7 @@ tmux show -gv allow-passthrough
 3. 图片诊断：`:lua print(vim.inspect(Snacks.image.terminal.env()))`；`remote = true` 是预期行为，表示使用数据流，与是否通过 SSH 登录无关。
 4. 先在 Rio → WSL2 或直接 SSH 的 Neovim 打开验收笔记，再加入 tmux。直连成功但 tmux 失败时检查版本和 passthrough；只显示源码时先检查终端检测、工具和 parser，不要设置全局强制显示。
 5. PDF 策略问题使用 `magick -list policy`（IM6 用 `convert -list policy`）定位；脚本无法覆盖管理员策略时会报错，不会修改系统策略。
+6. 编译错误看通知提供的 `.log` 文件末尾，例如 `tail -n 80 ~/.cache/nvim/snacks/image/<name>.log`。`Shell escape disabled` 是预期警告；真正失败原因通常从 `!` 开始。旧 `pdflatex` 缓存报 `Unicode character … not set up` 时，更新配置、检查 XeLaTeX 依赖后重启 Neovim。
 
 ## 验收
 
@@ -87,4 +92,4 @@ DOTENV_TEST_PLUGIN_ROOT=/path/to/test-plugins nvim --headless -u tests/minimal_i
 DOTENV_TEST_PLUGIN_ROOT=/path/to/test-plugins nvim --headless -u tests/minimal_init.lua -l tests/markdown.lua
 ```
 
-测试时建议将 `XDG_CONFIG_HOME`、`XDG_DATA_HOME`、`XDG_STATE_HOME`、`XDG_CACHE_HOME` 指向临时目录，避免影响日常 Neovim 状态。测试会编译全部 9 个公式，校验图片传输字节、代码块排除和开关不修改源码；它不验证 Windows 客户端的最终像素显示。
+测试时建议将 `XDG_CONFIG_HOME`、`XDG_DATA_HOME`、`XDG_STATE_HOME`、`XDG_CACHE_HOME` 指向临时目录，避免影响日常 Neovim 状态。测试会编译原始 9 个公式和新增 3 个 Unicode/中文公式，校验缺字警告、图片传输字节、代码块排除、失败恢复及开关不修改源码；它不验证 Windows 客户端的最终像素显示。

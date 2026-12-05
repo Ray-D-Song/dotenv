@@ -8,10 +8,10 @@ import { detectDistro } from './linux_install_deps.mjs';
 import { downloadUrl, ensurePathInShellConfig } from './utils.mjs';
 
 export const TREE_SITTER_VERSION = '0.25.10';
-export const latexFiles = ['standalone.cls', 'varwidth.sty', 'preview.sty', 'xcolor.sty', 'amsmath.sty', 'amssymb.sty', 'amsfonts.sty', 'amscd.sty', 'mathtools.sty'];
+export const latexFiles = ['standalone.cls', 'varwidth.sty', 'preview.sty', 'xcolor.sty', 'amsmath.sty', 'amssymb.sty', 'amsfonts.sty', 'amscd.sty', 'mathtools.sty', 'fontspec.sty', 'unicode-math.sty', 'xeCJK.sty', 'latinmodern-math.otf'];
 const packages = {
-  debian: ['imagemagick', 'ghostscript', 'texlive-latex-extra', 'texlive-latex-recommended', 'texlive-fonts-recommended', 'build-essential', 'curl', 'tar', 'git'],
-  arch: ['imagemagick', 'ghostscript', 'texlive-latex', 'texlive-latexextra', 'texlive-latexrecommended', 'texlive-fontsrecommended', 'texlive-mathscience', 'base-devel', 'curl', 'tar', 'git'],
+  debian: ['imagemagick', 'ghostscript', 'texlive-latex-extra', 'texlive-latex-recommended', 'texlive-fonts-recommended', 'texlive-xetex', 'texlive-lang-chinese', 'fonts-noto-cjk', 'build-essential', 'curl', 'tar', 'git'],
+  arch: ['imagemagick', 'ghostscript', 'texlive-latex', 'texlive-latexextra', 'texlive-latexrecommended', 'texlive-fontsrecommended', 'texlive-mathscience', 'texlive-xetex', 'texlive-langchinese', 'noto-fonts-cjk', 'base-devel', 'curl', 'tar', 'git'],
   mac: ['imagemagick', 'ghostscript', 'texlive', 'curl', 'git'],
 };
 
@@ -64,7 +64,7 @@ function magickCommand() {
 }
 
 function missingTools() {
-  const missing = ['pdflatex', 'kpsewhich', 'gs', 'cc', 'curl', 'tar', 'git'].filter(cmd => !available(cmd));
+  const missing = ['xelatex', 'kpsewhich', 'gs', 'cc', 'curl', 'tar', 'git'].filter(cmd => !available(cmd));
   try { magickCommand(); } catch { missing.push('ImageMagick'); }
   for (const file of latexFiles) {
     try { if (!run('kpsewhich', [file]).trim()) missing.push(file); } catch { missing.push(file); }
@@ -86,7 +86,7 @@ export function installMacPackages(missing, exec = run) {
   for (const tool of missing) {
     if (tool === 'ImageMagick') needed.add('imagemagick');
     else if (tool === 'gs') needed.add('ghostscript');
-    else if (['pdflatex', 'kpsewhich', ...latexFiles].includes(tool)) needed.add('texlive');
+    else if (['xelatex', 'kpsewhich', ...latexFiles].includes(tool)) needed.add('texlive');
     else if (['curl', 'git'].includes(tool)) needed.add(tool);
   }
   if (needed.size) {
@@ -135,18 +135,22 @@ export function ensurePdfPolicy(configHome = process.env.XDG_CONFIG_HOME || join
   };
 }
 
-export const smokeTex = String.raw`\documentclass[preview,border=0pt,varwidth,12pt]{standalone}
-\usepackage{xcolor,amsmath,amssymb,amsfonts,amscd,mathtools}
-\begin{document}
-\[\boxed{\lim_{x\to a}\frac{f(x)}{g(x)}=\lim_{x\to a}\frac{f'(x)}{g'(x)}}\]
-\end{document}
-`;
+// Use exactly the Neovim template: ASCII-only smoke tests missed Unicode input.
+const smokeValues = {
+  packages: 'xcolor,amsmath,amssymb,amsfonts,amscd,mathtools',
+  header: '', font_size: 'Large', color: '000000',
+  content: String.raw`\[\boxed{d s = \begin{cases} \sqrt{1+y^{′2}} d x, & 曲 线 为 y=f(x) \\ \sqrt{1+x^{″2}} d y, & \text{曲线为 }x=g(y) \end{cases}}\]`,
+};
+export const smokeTex = readFileSync(new URL('../nvim/latex/math.tex', import.meta.url), 'utf8')
+  .replace(/\$\{(\w+)\}/g, (_, key) => smokeValues[key]);
 
 export function smokePdf({ repairPolicy = false } = {}) {
   const work = mkdtempSync(join(tmpdir(), 'dotenv-math-'));
   try {
     writeFileSync(join(work, 'check.tex'), smokeTex);
-    run('pdflatex', ['-no-shell-escape', '-halt-on-error', '-interaction=nonstopmode', `-output-directory=${work}`, join(work, 'check.tex')]);
+    run('xelatex', ['-no-shell-escape', '-halt-on-error', '-interaction=nonstopmode', `-output-directory=${work}`, join(work, 'check.tex')]);
+    const log = readFileSync(join(work, 'check.log'), 'utf8');
+    if (/Missing character:/.test(log)) throw new Error('Formula font is missing required Unicode/Chinese glyphs; see the XeLaTeX log.');
     const command = magickCommand();
     const convert = () => {
       run(command, ['-density', '144', `${work}/check.pdf[0]`, '-trim', join(work, 'check.png')]);

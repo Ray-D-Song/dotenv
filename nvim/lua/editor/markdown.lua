@@ -58,20 +58,12 @@ return {
         enabled = true,
         formats = { 'png', 'jpg', 'jpeg', 'gif', 'webp' },
         doc = { enabled = true, inline = true, float = false },
-        convert = { notify = true },
+        convert = { notify = false }, -- concise errors and source recovery in markdown_support
         math = {
           latex = {
             -- The default standalone text width clips long display equations
             -- before the terminal can scale them to the window width.
-            tpl = [[
-\documentclass[preview,border=1pt,varwidth=100cm,12pt]{standalone}
-\usepackage{${packages}}
-\begin{document}
-${header}
-{ \${font_size} \selectfont
-  \color[HTML]{${color}}
-${content}}
-\end{document}]],
+            tpl = table.concat(vim.fn.readfile(assert(vim.api.nvim_get_runtime_file('latex/math.tex', false)[1])), '\n'),
           },
         },
       },

@@ -8,6 +8,8 @@ import { packagesFor, policyWithPdfRead, ensurePdfPolicy, smokePdf, treeSitterAs
 
 test('supported distros receive the LaTeX/PDF toolchain and unsupported distros fail', () => {
   assert.ok(packagesFor('debian').includes('texlive-latex-extra'));
+  assert.ok(packagesFor('debian').includes('texlive-xetex'));
+  assert.ok(packagesFor('debian').includes('texlive-lang-chinese'));
   assert.ok(packagesFor('arch').includes('texlive-mathscience'));
   assert.ok(packagesFor('mac').includes('texlive'));
   assert.throws(() => packagesFor('unknown'), /Debian\/Ubuntu, Arch Linux and macOS/);
@@ -38,7 +40,7 @@ test('pinned CLI takes precedence over Homebrew; MacTeX is discoverable', () => 
 
 test('macOS uses Homebrew without sudo and deduplicates macro dependencies', () => {
   const calls = [];
-  installMacPackages(['ImageMagick', 'gs', 'pdflatex', 'kpsewhich', ...latexFiles], (cmd, args) => calls.push([cmd, args]));
+  installMacPackages(['ImageMagick', 'gs', 'xelatex', 'kpsewhich', ...latexFiles], (cmd, args) => calls.push([cmd, args]));
   assert.deepEqual(calls, [
     ['xcrun', ['--find', 'clang']],
     ['brew', ['install', 'imagemagick', 'ghostscript', 'texlive']],
@@ -56,7 +58,7 @@ test('existing MacTeX is reused when only an image converter is missing', () => 
 
 test('missing Xcode tools and failed Homebrew installs stop provisioning', () => {
   const calls = [];
-  assert.throws(() => installMacPackages(['pdflatex'], (cmd) => {
+  assert.throws(() => installMacPackages(['xelatex'], (cmd) => {
     calls.push(cmd);
     throw new Error('not installed');
   }), /xcode-select --install/);

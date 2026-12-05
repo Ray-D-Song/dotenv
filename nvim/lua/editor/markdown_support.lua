@@ -1,6 +1,6 @@
 -- Compatibility hooks for the Snacks revision in lazy-lock.json. Keep these
 -- together: upstream currently has neither Rio detection nor a document toggle.
-local M = { instances = {}, blocks = {} }
+local M = { instances = {}, blocks = {}, failed = {} }
 
 local function enabled(buf)
   return vim.api.nvim_buf_is_valid(buf) and vim.b[buf].dotenv_markdown_render ~= false
@@ -88,6 +88,49 @@ local function supplement_math(doc, buf, images, opts)
   return images
 end
 
+function M.error_summary(output)
+  local lines = vim.split(output, '\n', { plain = true })
+  for i, line in ipairs(lines) do
+    if line:match('^!') then
+      return table.concat(lines, '\n', i, math.min(i + 2, #lines))
+    end
+  end
+  for i = #lines, 1, -1 do
+    if lines[i]:find('%S') then return lines[i]:sub(1, 300) end
+  end
+  return 'Unknown conversion error'
+end
+
+local function conversion_failed(job)
+  if M.failed[job.src] then return end
+  local step = job:current()
+  local math = job.src:match('%.math%.tex$')
+  local log = math and ('\nLog: ' .. job.src:gsub('%.tex$', '.log')) or ''
+  M.failed[job.src] = true
+  -- A failed formula must not retain any previous image's conceal marks.
+  for _, instance in pairs(M.instances) do
+    for id, placement in pairs(instance.imgs) do
+      if placement.img.src == job.src then
+        placement:close()
+        instance.imgs[id] = nil
+        for eid, owner in pairs(instance.idx) do
+          if owner == placement then instance.idx[eid] = nil end
+        end
+      end
+    end
+  end
+  -- Failed TeX runs may leave partial PDFs, which must not become cache hits.
+  for _, item in ipairs(job.steps) do
+    if item.name == 'tex' then
+      vim.uv.fs_unlink(item.file)
+      if item.meta.pdf then vim.uv.fs_unlink(item.meta.pdf) end
+    end
+  end
+  vim.notify('Conversion failed (' .. (step and step.name or 'unknown') .. ')\n'
+    .. M.error_summary(job:error()) .. log
+    .. '\nSource: ' .. job.src, vim.log.levels.ERROR, { title = math and 'Markdown math' or 'Markdown image' })
+end
+
 function M.setup(snacks)
   if M.did_setup then return end
   M.did_setup = true
@@ -103,17 +146,22 @@ function M.setup(snacks)
     return env
   end
 
-  -- Upstream prefers any installed tectonic, even with an uncached bundle.
-  -- Use the system TeX Live selected by this configuration instead.
+  -- XeLaTeX + unicode-math/xeCJK support Unicode primes and Chinese labels.
   local convert = require('snacks.image.convert')
   local original_convert = convert.convert
   convert.convert = function(opts)
-    local job = original_convert(opts)
+    local complete = opts.on_done
+    local job = original_convert(vim.tbl_extend('force', {}, opts, {
+      on_done = function(done)
+        if done:error() then conversion_failed(done) end
+        if complete then complete(done) end
+      end,
+    }))
     for _, step in ipairs(job.steps) do
       if step.name == 'tex' then
         step.cmd = vim.deepcopy(step.cmd)
         step.cmd.cmd = {
-          cmd = 'pdflatex', cwd = '{dirname}',
+          cmd = 'xelatex', cwd = '{dirname}',
           args = { '-no-shell-escape', '-halt-on-error', '-interaction=nonstopmode', '-output-directory={cache}', '{src}' },
         }
         step.cmd.on_error = nil -- do not display a partial PDF after a TeX error
@@ -143,8 +191,10 @@ function M.setup(snacks)
     find_visible(buf, function(images)
       -- Check again after async parsing so a toggle cannot resurrect images.
       if not enabled(buf) then return cb({}) end
-      local have_latex = vim.fn.executable('pdflatex') == 1
-      cb(vim.tbl_filter(function(img) return img.type ~= 'math' or have_latex end, images))
+      local have_latex = vim.fn.executable('xelatex') == 1
+      cb(vim.tbl_filter(function(img)
+        return not M.failed[img.src] and (img.type ~= 'math' or have_latex)
+      end, images))
     end)
   end
 
@@ -209,6 +259,13 @@ end
 
 function M.commands()
   vim.api.nvim_create_user_command('MarkdownRenderToggle', M.toggle, { desc = 'Toggle Markdown, images and math for this buffer' })
+  vim.api.nvim_create_user_command('MarkdownRenderRetry', function()
+    M.failed = {}
+    Snacks.image.image.clear()
+    for buf, instance in pairs(M.instances) do
+      if enabled(buf) then instance:update() end
+    end
+  end, { desc = 'Retry visible formulas after fixing input or dependencies' })
   vim.keymap.set('n', '<leader>mr', M.toggle, { desc = 'Toggle Markdown rendering' })
 end
 
