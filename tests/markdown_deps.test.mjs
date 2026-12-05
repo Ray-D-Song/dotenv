@@ -4,12 +4,66 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { packagesFor, policyWithPdfRead, ensurePdfPolicy, smokePdf } from '../scripts/markdown_deps.mjs';
+import { packagesFor, policyWithPdfRead, ensurePdfPolicy, smokePdf, treeSitterAsset, markdownPaths, markdownPath, installMacPackages, latexFiles } from '../scripts/markdown_deps.mjs';
 
 test('supported distros receive the LaTeX/PDF toolchain and unsupported distros fail', () => {
   assert.ok(packagesFor('debian').includes('texlive-latex-extra'));
   assert.ok(packagesFor('arch').includes('texlive-mathscience'));
-  assert.throws(() => packagesFor('unknown'), /Debian\/Ubuntu and Arch/);
+  assert.ok(packagesFor('mac').includes('texlive'));
+  assert.throws(() => packagesFor('unknown'), /Debian\/Ubuntu, Arch Linux and macOS/);
+});
+
+test('CLI downloads select native Intel/Apple Silicon and Linux assets', () => {
+  assert.equal(treeSitterAsset('darwin', 'arm64'), 'tree-sitter-macos-arm64.gz');
+  assert.equal(treeSitterAsset('darwin', 'x64'), 'tree-sitter-macos-x64.gz');
+  assert.equal(treeSitterAsset('linux', 'arm64'), 'tree-sitter-linux-arm64.gz');
+  assert.equal(treeSitterAsset('linux', 'x64'), 'tree-sitter-linux-x64.gz');
+  assert.throws(() => treeSitterAsset('win32', 'x64'), /Unsupported/);
+  assert.throws(() => treeSitterAsset('darwin', 'riscv64'), /Unsupported/);
+});
+
+test('pinned CLI takes precedence over Homebrew; MacTeX is discoverable', () => {
+  const dirs = markdownPaths({ platform: 'darwin', architecture: 'arm64', home: '/test-user', exists: () => true });
+  assert.deepEqual(dirs, ['/test-user/.local/bin', '/opt/homebrew/bin', '/usr/local/bin', '/Library/TeX/texbin']);
+  const intel = markdownPaths({ platform: 'darwin', architecture: 'x64', home: '/test-user', exists: path => path !== '/opt/homebrew/bin' });
+  assert.deepEqual(intel, ['/test-user/.local/bin', '/usr/local/bin', '/Library/TeX/texbin']);
+  assert.deepEqual(markdownPaths({ platform: 'linux', home: '/test-user' }), ['/test-user/.local/bin']);
+  const path = markdownPath('/test-user/.local/share/mise/shims:/usr/bin:/opt/homebrew/bin', {
+    platform: 'darwin', architecture: 'arm64', home: '/test-user', exists: () => true,
+  }).split(':');
+  assert.equal(path[0], '/test-user/.local/bin');
+  assert.ok(path.indexOf('/test-user/.local/share/mise/shims') < path.indexOf('/opt/homebrew/bin'), 'Homebrew must not shadow a user-selected Neovim');
+  assert.equal(path.filter(dir => dir === '/opt/homebrew/bin').length, 1);
+});
+
+test('macOS uses Homebrew without sudo and deduplicates macro dependencies', () => {
+  const calls = [];
+  installMacPackages(['ImageMagick', 'gs', 'pdflatex', 'kpsewhich', ...latexFiles], (cmd, args) => calls.push([cmd, args]));
+  assert.deepEqual(calls, [
+    ['xcrun', ['--find', 'clang']],
+    ['brew', ['install', 'imagemagick', 'ghostscript', 'texlive']],
+  ]);
+  calls.length = 0;
+  installMacPackages([], (cmd, args) => calls.push([cmd, args]));
+  assert.deepEqual(calls, [['xcrun', ['--find', 'clang']]], 'Already provisioned Macs do not reinstall packages');
+});
+
+test('existing MacTeX is reused when only an image converter is missing', () => {
+  const calls = [];
+  installMacPackages(['ImageMagick'], (cmd, args) => calls.push([cmd, args]));
+  assert.deepEqual(calls[1], ['brew', ['install', 'imagemagick']]);
+});
+
+test('missing Xcode tools and failed Homebrew installs stop provisioning', () => {
+  const calls = [];
+  assert.throws(() => installMacPackages(['pdflatex'], (cmd) => {
+    calls.push(cmd);
+    throw new Error('not installed');
+  }), /xcode-select --install/);
+  assert.deepEqual(calls, ['xcrun']);
+  assert.throws(() => installMacPackages(['gs'], (cmd) => {
+    if (cmd === 'brew') throw new Error('Homebrew failed');
+  }), /Homebrew failed/);
 });
 
 test('PDF repair preserves rules and is idempotent', () => {

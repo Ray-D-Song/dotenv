@@ -1,6 +1,7 @@
 import { checkDeps } from './check_deps.mjs';
 import { currentOS } from './utils.mjs';
 import { linuxInstallDeps } from './linux_install_deps.mjs';
+import { osxInstallDeps } from './osx_install_deps.mjs';
 import { installMarkdownDeps } from './markdown_deps.mjs';
 import { isFontInstalled, downloadNerdFont } from './download_nerd_font.mjs';
 import { createSymlinks } from './create_symlink.mjs';
@@ -35,7 +36,7 @@ const linuxDeps = {
  * macOS-specific dependencies
  */
 const macDeps = {
-
+  'brew': 'Homebrew',
 }
 
 const os = currentOS()
@@ -66,7 +67,7 @@ if (!result.allPresent) {
   await autoInstall(os, result)
 }
 
-if (os === 'linux') {
+if (os === 'linux' || os === 'mac') {
   await installMarkdownDeps();
 }
 
@@ -95,7 +96,7 @@ async function autoInstall(os, result) {
     await linuxInstallDeps(result)
   }
 
-  // if (os === 'mac') {
-  //   await macInstallDeps(result)
-  // }
+  if (os === 'mac') {
+    await osxInstallDeps(result)
+  }
 }
