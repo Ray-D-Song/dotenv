@@ -65,7 +65,12 @@ if (!result.allPresent) {
 
 // Run even when all legacy dependencies are already present.
 if (os === 'linux' || os === 'mac') {
-  await installMarkdownDeps();
+  try {
+    await installMarkdownDeps();
+  } catch (error) {
+    console.error(`✗ Markdown setup failed: ${error.message}`);
+    process.exit(1);
+  }
 }
 
 /**

@@ -8,7 +8,7 @@ import { detectDistro } from './linux_install_deps.mjs';
 import { downloadUrl, ensurePathInShellConfig } from './utils.mjs';
 
 export const TREE_SITTER_VERSION = '0.25.10';
-export const latexFiles = ['standalone.cls', 'varwidth.sty', 'preview.sty', 'xcolor.sty', 'amsmath.sty', 'amssymb.sty', 'amsfonts.sty', 'amscd.sty', 'mathtools.sty', 'fontspec.sty', 'unicode-math.sty', 'xeCJK.sty', 'latinmodern-math.otf'];
+export const latexFiles = ['standalone.cls', 'varwidth.sty', 'preview.sty', 'xcolor.sty', 'amsmath.sty', 'amssymb.sty', 'amsfonts.sty', 'amscd.sty', 'mathtools.sty', 'fontspec.sty', 'unicode-math.sty', 'xeCJK.sty', 'latinmodern-math.otf', 'FandolSong-Regular.otf'];
 const packages = {
   debian: ['imagemagick', 'ghostscript', 'texlive-latex-extra', 'texlive-latex-recommended', 'texlive-fonts-recommended', 'texlive-xetex', 'texlive-lang-chinese', 'fonts-noto-cjk', 'build-essential', 'curl', 'tar', 'git'],
   arch: ['imagemagick', 'ghostscript', 'texlive-latex', 'texlive-latexextra', 'texlive-latexrecommended', 'texlive-fontsrecommended', 'texlive-mathscience', 'texlive-xetex', 'texlive-langchinese', 'noto-fonts-cjk', 'base-devel', 'curl', 'tar', 'git'],
@@ -144,13 +144,32 @@ const smokeValues = {
 export const smokeTex = readFileSync(new URL('../nvim/latex/math.tex', import.meta.url), 'utf8')
   .replace(/\$\{(\w+)\}/g, (_, key) => smokeValues[key]);
 
+export function texErrorSummary(output) {
+  const lines = output.split(/\r?\n/);
+  const first = lines.findIndex(line => line.startsWith('!'));
+  if (first >= 0) return lines.slice(first, first + 9).join('\n').trim();
+  return lines.filter(line => line.trim()).slice(-5).join('\n') || 'XeLaTeX did not return diagnostic output.';
+}
+
 export function smokePdf({ repairPolicy = false } = {}) {
   const work = mkdtempSync(join(tmpdir(), 'dotenv-math-'));
+  let preserveLog = false;
   try {
     writeFileSync(join(work, 'check.tex'), smokeTex);
-    run('xelatex', ['-no-shell-escape', '-halt-on-error', '-interaction=nonstopmode', `-output-directory=${work}`, join(work, 'check.tex')]);
+    try {
+      run('xelatex', ['-no-shell-escape', '-halt-on-error', '-interaction=nonstopmode', `-output-directory=${work}`, join(work, 'check.tex')]);
+    } catch (error) {
+      preserveLog = true;
+      const log = join(work, 'check.log');
+      const output = existsSync(log) ? readFileSync(log, 'utf8') : `${error.stdout || ''}\n${error.stderr || ''}\n${error.message}`;
+      if (!existsSync(log)) writeFileSync(log, output);
+      throw new Error(`XeLaTeX compilation failed:\n${texErrorSummary(output)}\nSource: ${join(work, 'check.tex')}\nLog: ${log}`);
+    }
     const log = readFileSync(join(work, 'check.log'), 'utf8');
-    if (/Missing character:/.test(log)) throw new Error('Formula font is missing required Unicode/Chinese glyphs; see the XeLaTeX log.');
+    if (/Missing character:/.test(log)) {
+      preserveLog = true;
+      throw new Error(`Formula font is missing required Unicode/Chinese glyphs. Log: ${join(work, 'check.log')}`);
+    }
     const command = magickCommand();
     const convert = () => {
       run(command, ['-density', '144', `${work}/check.pdf[0]`, '-trim', join(work, 'check.png')]);
@@ -172,7 +191,7 @@ export function smokePdf({ repairPolicy = false } = {}) {
       }
     }
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    if (!preserveLog) rmSync(work, { recursive: true, force: true });
   }
 }
 
