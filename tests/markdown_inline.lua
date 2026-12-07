@@ -22,11 +22,27 @@ local function main()
     assert(p:ready(), p.img._convert:error())
     if inline then
       assert(img.content:find('\\begin{math}', 1, true), 'Inline formulas must use text style')
+      assert(img.content:find('\\normalsize \\selectfont', 1, true), 'Display font changes must not resize inline math')
+      assert(img.content:find('FakeBold=1.2', 1, true), 'Display weight changes must not affect inline math')
       local pixels = Snacks.image.util.dim(p.img.file)
       height = height or pixels.height
       assert(math.abs(pixels.height - height) <= 1, 'Inline glyph scale differs: ' .. img.src)
+      if img.content:find('r_1,r_2', 1, true) then
+        local padded_src = vim.fn.tempname() .. '.math-inline.tex'
+        vim.fn.writefile(vim.split(img.content:gsub('border=0pt', 'border=1pt', 1), '\n', { plain = true }), padded_src)
+        local padded = Snacks.image.convert.convert({ src = padded_src })
+        padded:run()
+        assert(vim.wait(30000, function() return padded:done() end), 'Size comparison timed out')
+        assert(padded:ready(), padded:error())
+        local old = Snacks.image.util.dim(padded.file)
+        local gain = old.height / pixels.height
+        assert(gain > 1.1 and gain < 1.25, 'Inline glyphs should grow about 15% in the same terminal row')
+        vim.fn.delete(padded_src)
+      end
       placements[#placements + 1] = p
     else
+      assert(img.content:find('\\fontsize{9}{11} \\selectfont', 1, true), 'Display formulas must use 9pt')
+      assert(img.content:find('FakeBold=1.6', 1, true), 'Display formulas must use the heavier weight')
       assert(img.content:find('\\[', 1, true) and img.content:find('\\dfrac', 1, true),
         'Display formulas must retain display style and full-sized fractions')
       p:close()

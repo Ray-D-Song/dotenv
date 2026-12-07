@@ -91,7 +91,7 @@ return {
         },
         math = {
           latex = {
-            font_size = 'normalsize',
+            font_size = 'fontsize{9}{11}', -- exact 9pt display math; inline math keeps 12pt
             -- The default standalone text width clips long display equations
             -- before the terminal can scale them to the window width.
             tpl = table.concat(vim.fn.readfile(assert(vim.api.nvim_get_runtime_file('latex/math.tex', false)[1])), '\n'),

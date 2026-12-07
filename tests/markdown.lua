@@ -50,16 +50,16 @@ local function main()
     if i == 4 then
       -- Compare actual pixels with the previous font size, retaining the
       -- wide-page regression independently of the smaller preview font.
-      local large_src = vim.fn.tempname() .. '.math.tex'
-      vim.fn.writefile(vim.split(equation.content:gsub('\\normalsize', '\\Large', 1), '\n', { plain = true }), large_src)
-      local large = Snacks.image.convert.convert({ src = large_src })
-      large:run()
-      assert(vim.wait(30000, function() return large:done() end), 'Font comparison timed out')
-      assert(not large:error(), large:error())
-      local large_width = png_width(large.file)
-      vim.fn.delete(large_src)
-      assert(large_width > 1200, 'Long equation was clipped by the LaTeX page width')
-      assert(width > large_width * 0.6 and width < large_width * 0.8, 'Preview should shrink about 30% without clipping')
+      local normal_src = vim.fn.tempname() .. '.math.tex'
+      vim.fn.writefile(vim.split(equation.content:gsub('\\fontsize{9}{11}', '\\normalsize', 1), '\n', { plain = true }), normal_src)
+      local normal = Snacks.image.convert.convert({ src = normal_src })
+      normal:run()
+      assert(vim.wait(30000, function() return normal:done() end), 'Font comparison timed out')
+      assert(not normal:error(), normal:error())
+      local normal_width = png_width(normal.file)
+      vim.fn.delete(normal_src)
+      assert(normal_width > 800, 'Long equation was clipped by the LaTeX page width')
+      assert(width > normal_width * 0.7 and width < normal_width * 0.85, '9pt display preview should shrink without clipping')
     end
   end
 

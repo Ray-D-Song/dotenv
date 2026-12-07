@@ -192,7 +192,14 @@ function M.setup(snacks)
         .. content .. '\\end{math}'
     end
     latex(img, ctx)
-    if is_inline then img.ext = 'math-inline.tex' end
+    if is_inline then
+      img.content = img.content:gsub('\\' .. snacks.image.config.math.latex.font_size .. ' \\selectfont',
+        '\\normalsize \\selectfont', 1)
+      img.content = img.content:gsub('FakeBold=1%.6', 'FakeBold=1.2', 1)
+      -- Remove page margins so glyphs fill more of the fixed terminal row.
+      img.content = img.content:gsub('border=1pt', 'border=0pt', 1)
+      img.ext = 'math-inline.tex'
+    end
   end
 
   local placement = require('snacks.image.placement')
