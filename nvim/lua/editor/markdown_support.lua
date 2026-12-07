@@ -104,7 +104,7 @@ end
 local function conversion_failed(job)
   if M.failed[job.src] then return end
   local step = job:current()
-  local math = job.src:match('%.math%.tex$')
+  local math = job.src:match('%.math%.tex$') or job.src:match('%.math%-inline%.tex$')
   local log = math and ('\nLog: ' .. job.src:gsub('%.tex$', '.log')) or ''
   M.failed[job.src] = true
   -- A failed formula must not retain any previous image's conceal marks.
@@ -178,6 +178,39 @@ function M.setup(snacks)
   end
 
   local doc = require('snacks.image.doc')
+  local latex = doc.transforms.latex
+  doc.transforms.latex = function(img, ctx)
+    local content = vim.trim(img.content or '')
+    local is_inline = img.ext == 'math.tex' and vim.bo[ctx.buf].filetype == 'markdown'
+      and ((content:sub(1, 1) == '$' and content:sub(1, 2) ~= '$$') or content:sub(1, 2) == '\\(')
+    if is_inline then
+      content = content:gsub('^%$`?', ''):gsub('`?%$$', '')
+        :gsub('^\\%(', ''):gsub('\\%)$', '')
+      -- A common baseline box prevents tightly cropped short glyphs growing
+      -- larger than neighbouring formulas. Inline fractions use text style.
+      img.content = '\\begin{math}\\let\\dfrac\\tfrac\\vphantom{\\tfrac{0}{0}}'
+        .. content .. '\\end{math}'
+    end
+    latex(img, ctx)
+    if is_inline then img.ext = 'math-inline.tex' end
+  end
+
+  local placement = require('snacks.image.placement')
+  local state = placement.state
+  placement.state = function(self)
+    local ret = state(self)
+    if self.opts.inline and self.img.src:match('%.math%-inline%.tex$') then
+      local pixels = Snacks.image.util.dim(self.img.file)
+      local cell = terminal.size()
+      -- shortcut: tall inline structures shrink; use display blocks until multirow inline layout is needed.
+      -- Fit the actual padded aspect ratio to one row, without upstream's
+      -- rounded row count or extra two columns changing the glyph scale.
+      ret.loc.width = math.max(1, math.ceil(pixels.width / pixels.height * cell.cell_height / cell.cell_width))
+      ret.loc.height = 1
+    end
+    return ret
+  end
+
   local find = doc.find
   doc.find = function(buf, cb, opts)
     find(buf, function(images) cb(supplement_math(doc, buf, images, opts)) end, opts)

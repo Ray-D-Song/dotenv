@@ -48,6 +48,8 @@ TeX 自带的数学字体和中文回退字体按 `latinmodern-math.otf`、`Fand
 
 打开 `.md` 文件默认预览标题、列表、表格、代码块、`$$…$$` 公式和本地 PNG/JPEG/GIF/WebP 图片。公式由 Snacks 处理，render-markdown 的文字公式转换已关闭，避免重复显示。公式使用 `normalsize`，比原先默认的 `Large` 缩小约 30%，并对数学字体适度加粗（`FakeBold=1.2`），提高小字号下的可读性；生成时预留足够页面宽度，再按终端窗口缩放，避免长分式先被 PDF 裁掉。移动光标或进入插入模式都不会自动退出预览；渲染只改变视图，不改文件。
 
+行内 `$…$` 使用紧凑数学样式和共同的基线留白，保留 PNG 画布边界，再按图片真实宽高比放入一个终端行；不再按整数行数分别压缩，也不额外增加图片列数。行内 `\dfrac` 按 `\tfrac` 预览，避免 `0/0` 变成锚点图标并落到正文下方；源码保持原样，独立 `$$…$$` 中的 `\dfrac` 仍使用展示样式。复杂多层分式、矩阵和高大的积分式建议使用独立公式，避免挤入一行后变小。[行内公式验收](../examples/markdown-inline-math.md) 覆盖短变量、上下标、长公式、同一行多个分式及中文自动换行。
+
 - 在 Markdown 的 normal 模式下直接按 `tp`（不加空格或冒号），切换当前缓冲区的预览 / 源码视图。源码视图中照常按 `i` 编辑，完成后按 `Esc`、`tp` 返回预览；`:MarkdownRenderToggle` 也可切换。
 - 编译失败时保留公式源码，通知只显示真正错误及 `.log` / `.tex` 路径。修正公式或安装依赖后执行 `:MarkdownRenderRetry` 重试可见公式；编辑公式会生成新的缓存键，不必删除整个缓存目录。
 - `:RenderMarkdown` 系列命令仅控制 Markdown 装饰；要同步切换请用上面的命令。
@@ -98,6 +100,7 @@ Linux 端的自动检查不代表已经通过 macOS 原生或 Windows Rio 端到
 DOTENV_TEST_PLUGIN_ROOT=/path/to/test-plugins nvim --headless -u tests/minimal_init.lua \
   "+lua require('nvim-treesitter').install({'markdown', 'markdown_inline', 'latex', 'html'}):wait(300000)" '+qa!'
 DOTENV_TEST_PLUGIN_ROOT=/path/to/test-plugins nvim --headless -u tests/minimal_init.lua -l tests/markdown.lua
+DOTENV_TEST_PLUGIN_ROOT=/path/to/test-plugins nvim --headless -u tests/minimal_init.lua -l tests/markdown_inline.lua
 DOTENV_TEST_PLUGIN_ROOT=/path/to/test-plugins python3 tests/markdown_terminal.py
 ```
 

@@ -82,7 +82,13 @@ return {
         enabled = true,
         formats = { 'png', 'jpg', 'jpeg', 'gif', 'webp' },
         doc = { enabled = true, inline = true, float = false },
-        convert = { notify = false }, -- concise errors and source recovery in markdown_support
+        convert = {
+          notify = false, -- concise errors and source recovery in markdown_support
+          magick = {
+            -- Keep the shared TeX strut so glyphs retain the same inline scale.
+            ['math-inline'] = { '-density', 192, '{src}[{page}]' },
+          },
+        },
         math = {
           latex = {
             font_size = 'normalsize',
