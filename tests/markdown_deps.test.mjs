@@ -4,7 +4,16 @@ import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { packagesFor, policyWithPdfRead, ensurePdfPolicy, smokePdf, smokeTex, treeSitterAsset, markdownPaths, markdownPath, installMacPackages, latexFiles } from '../scripts/markdown_deps.mjs';
+import { treeSitterVersion, packagesFor, policyWithPdfRead, ensurePdfPolicy, smokePdf, smokeTex, treeSitterAsset, markdownPaths, markdownPath, installMacPackages, latexFiles } from '../scripts/markdown_deps.mjs';
+
+test('stable Neovim 0.11 and 0.12 use supported parser APIs', () => {
+  for (const [version, cli] of [['0.11.5', '0.25.10'], ['0.12.7', '0.26.10']]) {
+    assert.equal(treeSitterVersion(() => `NVIM v${version}\nBuild type: Release`), cli);
+  }
+  for (const version of ['0.10.4', '0.13.0', '0.12.0-dev-123']) {
+    assert.throws(() => treeSitterVersion(() => `NVIM v${version}\n`), /requires stable Neovim/);
+  }
+});
 
 test('supported distros receive the LaTeX/PDF toolchain and unsupported distros fail', () => {
   assert.ok(packagesFor('debian').includes('texlive-latex-extra'));

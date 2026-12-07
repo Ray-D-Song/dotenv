@@ -7,7 +7,7 @@ import { gunzipSync } from 'node:zlib';
 import { detectDistro } from './linux_install_deps.mjs';
 import { downloadUrl, ensurePathInShellConfig } from './utils.mjs';
 
-export const TREE_SITTER_VERSION = '0.25.10';
+const TREE_SITTER_VERSIONS = { 11: '0.25.10', 12: '0.26.10' };
 export const latexFiles = ['standalone.cls', 'varwidth.sty', 'preview.sty', 'xcolor.sty', 'amsmath.sty', 'amssymb.sty', 'amsfonts.sty', 'amscd.sty', 'mathtools.sty', 'fontspec.sty', 'unicode-math.sty', 'xeCJK.sty', 'latinmodern-math.otf', 'FandolSong-Regular.otf'];
 const packages = {
   debian: ['imagemagick', 'ghostscript', 'texlive-latex-extra', 'texlive-latex-recommended', 'texlive-fonts-recommended', 'texlive-xetex', 'texlive-lang-chinese', 'fonts-noto-cjk', 'build-essential', 'curl', 'tar', 'git'],
@@ -95,11 +95,14 @@ export function installMacPackages(missing, exec = run) {
   return [...needed];
 }
 
-export function checkNvim() {
-  const version = run('nvim', ['--version']).split('\n')[0];
-  if (!/^NVIM v0\.11\./.test(version)) {
-    throw new Error(`Markdown integration requires stable Neovim 0.11.x; found ${version}. Install 0.11.x before retrying (the pinned parser manager does not support 0.12).`);
+export function treeSitterVersion(exec = run) {
+  const version = exec('nvim', ['--version']).split('\n')[0];
+  const match = version.match(/^NVIM v0\.(11|12)\.\d+\r?$/);
+  if (!match) {
+    throw new Error(`Markdown integration requires stable Neovim 0.11.x or 0.12.x; found ${version}.`);
   }
+  // The legacy generator uses --no-bindings, removed in tree-sitter 0.26.
+  return TREE_SITTER_VERSIONS[match[1]];
 }
 
 export function policyWithPdfRead(content) {
@@ -198,33 +201,33 @@ export function smokePdf({ repairPolicy = false } = {}) {
 export function checkMarkdownDeps({ repairPolicy = false } = {}) {
   withMarkdownPath();
   if (process.platform === 'darwin') checkMacCompiler();
-  checkNvim();
+  const cliVersion = treeSitterVersion();
   const missing = missingTools();
   if (missing.length) throw new Error(`Missing Markdown dependencies: ${missing.join(', ')}`);
   const version = run('tree-sitter', ['--version']);
-  if (!version.startsWith(`tree-sitter ${TREE_SITTER_VERSION} `) && version.trim() !== `tree-sitter ${TREE_SITTER_VERSION}`) {
-    throw new Error(`Expected tree-sitter ${TREE_SITTER_VERSION}; found ${version.trim()}. Put ~/.local/bin first in PATH and rerun make install.`);
+  if (!version.startsWith(`tree-sitter ${cliVersion} `) && version.trim() !== `tree-sitter ${cliVersion}`) {
+    throw new Error(`Expected tree-sitter ${cliVersion}; found ${version.trim()}. Put ~/.local/bin first in PATH and rerun make install.`);
   }
   smokePdf({ repairPolicy });
   console.log('✓ Markdown system dependencies and LaTeX → PDF → PNG conversion verified.');
 }
 
-function installTreeSitter(localBin) {
+function installTreeSitter(localBin, cliVersion) {
   const target = join(localBin, 'tree-sitter');
   try {
-    if (run('tree-sitter', ['--version']).trim().split(' ')[1] === TREE_SITTER_VERSION) return;
+    if (run('tree-sitter', ['--version']).trim().split(' ')[1] === cliVersion) return;
   } catch { /* missing */ }
   const asset = treeSitterAsset();
   const work = mkdtempSync(join(tmpdir(), 'dotenv-tree-sitter-'));
   try {
     const archive = join(work, asset);
-    run('curl', ['-fLsS', '--retry', '2', '-o', archive, downloadUrl(`https://github.com/tree-sitter/tree-sitter/releases/download/v${TREE_SITTER_VERSION}/${asset}`)]);
+    run('curl', ['-fLsS', '--retry', '2', '-o', archive, downloadUrl(`https://github.com/tree-sitter/tree-sitter/releases/download/v${cliVersion}/${asset}`)]);
     mkdirSync(localBin, { recursive: true });
     const staging = join(localBin, `.tree-sitter-${process.pid}`);
     try {
       writeFileSync(staging, gunzipSync(readFileSync(archive)));
       chmodSync(staging, 0o755);
-      if (run(staging, ['--version']).trim().split(' ')[1] !== TREE_SITTER_VERSION) throw new Error('tree-sitter download version mismatch');
+      if (run(staging, ['--version']).trim().split(' ')[1] !== cliVersion) throw new Error('tree-sitter download version mismatch');
       renameSync(staging, target);
     } finally {
       rmSync(staging, { force: true });
@@ -241,7 +244,7 @@ export async function installMarkdownDeps() {
   const localBin = join(homedir(), '.local', 'bin');
   const originalPath = process.env.PATH || '';
   withMarkdownPath();
-  checkNvim();
+  const cliVersion = treeSitterVersion();
   const missing = missingTools();
   let texliveBin;
   if (distro === 'mac') {
@@ -263,7 +266,7 @@ export async function installMarkdownDeps() {
   }
   const remaining = missingTools();
   if (remaining.length) throw new Error(`Markdown dependencies still missing: ${remaining.join(', ')}`);
-  installTreeSitter(localBin);
+  installTreeSitter(localBin, cliVersion);
   checkMarkdownDeps({ repairPolicy: true });
   // Check the caller's original PATH, not the temporary PATH used by this run.
   const commandPath = process.env.PATH;

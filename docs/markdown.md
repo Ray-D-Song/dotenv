@@ -12,7 +12,7 @@ make install
 make proxy-install
 ```
 
-安装现在包含 TeX Live、ImageMagick、Ghostscript、C 编译工具和 tree-sitter CLI 0.25.10。TeX Live 占用空间较多，但安装完成后公式编译不再临时联网下载宏包。`scripts/bootstrap.mjs` 在 Linux 和 macOS 都接入相同的 Markdown 依赖安装实现。若只需重试本次新增的依赖：
+安装现在包含 TeX Live、ImageMagick、Ghostscript、C 编译工具和固定版本的 tree-sitter CLI（Neovim 0.11 使用 0.25.10，Neovim 0.12 使用 0.26.10）。TeX Live 占用空间较多，但安装完成后公式编译不再临时联网下载宏包。`scripts/bootstrap.mjs` 在 Linux 和 macOS 都接入相同的 Markdown 依赖安装实现。若只需重试本次新增的依赖：
 
 ```sh
 node scripts/markdown_deps.mjs
@@ -22,15 +22,17 @@ macOS 缺少图片/公式工具时通过 `brew install imagemagick ghostscript t
 
 macOS 需要 Xcode Command Line Tools 的 clang。缺少时脚本停止并提示先运行 `xcode-select --install`，完成系统安装后重试。脚本识别 `/opt/homebrew/bin`、`/usr/local/bin`，将缺少的工具路径写入现有 shell 配置；固定版本的 tree-sitter 安装在 `~/.local/bin` 并优先于 Homebrew 的其他版本。Apple Silicon / Intel 分别下载对应的 macOS 二进制。
 
-需要 **Neovim 0.11.x**。本集成固定 nvim-treesitter 的旧 `master` API，支持 0.11、不支持 0.12；不要单独把 parser 管理器切换到新 `main` 分支。低于或高于该范围时安装检查会失败，插件集成会禁用。`make update-nvim` 仍下载上游最新版本，升级前检查其版本；未来迁移 0.12 需要同时迁移 parser 配置。
+支持稳定版 **Neovim 0.11.x 和 0.12.x**。根据 Neovim 版本选择固定提交的 nvim-treesitter：0.11 使用旧 `master` API，0.12 使用新 `main` API 和 Neovim 内置高亮。安装检查拒绝其他版本。`make update-nvim` 仍下载上游最新版本，升级前检查其版本。
 
 首次启动 Neovim 后执行：
 
 ```vim
 :Lazy restore
-:TSInstallSync markdown markdown_inline latex html
+:TSInstall markdown markdown_inline latex html
 :checkhealth snacks
 ```
+
+更新已有配置时，先 `:Lazy restore`，重启 Neovim，再安装 parser。0.12 首次启动会自动异步安装这四个 parser；安装期间可能暂时显示源码，完成后重新打开文件。0.11 如需同步安装可使用 `:TSInstallSync`。
 
 新插件和构建工具需要联网下载；`--proxy` 仅处理仓库安装脚本中的 GitHub 文件下载，不修改 Lazy/Git 的全局网络配置。第一次 parser 安装后，日常查看本地笔记不需要联网。
 
@@ -69,6 +71,8 @@ tmux source-file ~/.tmux.conf
 tmux show -gv allow-passthrough
 ```
 
+WSL2 鼠标划线复制使用 `iconv -f UTF-8 -t UTF-16LE | clip.exe`，避免中文和 `✓` 等符号被 Windows 按本地代码页误解码。更新 `tmux.conf` 后同样执行上面的 `source-file`，已有会话即可生效。
+
 旧版 tmux 会忽略该配置；请升级或先绕开 tmux 使用。SSH 时使用带终端的交互会话，避免丢失终端响应。WezTerm 缺少本集成需要的 placeholders，默认保留公式源码。
 
 ## 检查与排障
@@ -88,14 +92,16 @@ tmux show -gv allow-passthrough
 
 Linux 端的自动检查不代表已经通过 macOS 原生或 Windows Rio 端到端验收。原笔记的数学说明按原文保留，未补充洛必达法则的适用条件。
 
-开发验证：`node --test tests/markdown_deps.test.mjs`；已安装 TeX/ImageMagick 时加 `DOTENV_INTEGRATION_TESTS=1`，验证真实 PDF 禁读和用户策略修复。Neovim 集成检查：将 lazy.nvim 和四个依赖插件按锁文件版本检出到独立目录（目录名使用仓库名），然后在仓库根目录运行：
+开发验证：`node --test tests/markdown_deps.test.mjs`；已安装 TeX/ImageMagick 时加 `DOTENV_INTEGRATION_TESTS=1`，验证真实 PDF 禁读和用户策略修复。`nvim --headless -u NONE -l tests/markdown_config.lua` 检查两个版本的 parser API 分派和高亮范围。Neovim 集成检查：将 lazy.nvim 和四个依赖插件按锁文件版本检出到独立目录（目录名使用仓库名），然后在仓库根目录运行：
 
 ```sh
 DOTENV_TEST_PLUGIN_ROOT=/path/to/test-plugins nvim --headless -u tests/minimal_init.lua \
-  '+TSInstallSync markdown markdown_inline latex html' '+qa!'
+  "+lua require('nvim-treesitter').install({'markdown', 'markdown_inline', 'latex', 'html'}):wait(300000)" '+qa!'
 DOTENV_TEST_PLUGIN_ROOT=/path/to/test-plugins nvim --headless -u tests/minimal_init.lua -l tests/markdown.lua
 DOTENV_TEST_PLUGIN_ROOT=/path/to/test-plugins python3 tests/markdown_terminal.py
 ```
+
+上面的同步安装命令用于 0.12；在 0.11 上改用 `'+TSInstallSync markdown markdown_inline latex html' '+qa!'`，并将旧 API 的锁定提交检出到 `nvim-treesitter-legacy` 目录。两个 API 使用独立的插件名和锁文件条目，避免 `:Lazy restore` 混用版本。
 
 测试时建议将 `XDG_CONFIG_HOME`、`XDG_DATA_HOME`、`XDG_STATE_HOME`、`XDG_CACHE_HOME` 指向临时目录，避免影响日常 Neovim 状态。测试会编译原始 9 个公式和新增 3 个 Unicode/中文公式，校验缺字警告、图片传输字节、代码块排除、失败恢复及开关不修改源码；它不验证 Windows 客户端的最终像素显示。
 
