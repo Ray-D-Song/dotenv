@@ -53,6 +53,7 @@ return {
       render_modes = true, -- keep conceal active for Snacks images in insert mode
       anti_conceal = { enabled = false },
       latex = { enabled = false },
+      pipe_table = { grid = true },
       custom_handlers = {
         markdown = {
           extends = false,

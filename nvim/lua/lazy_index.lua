@@ -197,15 +197,21 @@ require("lazy").setup({
           vim.cmd.colorscheme("calm")
         end
 
-        require("auto-dark-mode").setup({
-          update_interval = 1000,
-          set_dark_mode = function()
-            apply_theme("tomorrow")
-          end,
-          set_light_mode = function()
-            apply_theme("pyments")
-          end,
-        })
+        local ok = pcall(function()
+          require("auto-dark-mode").setup({
+            update_interval = 1000,
+            set_dark_mode = function()
+              apply_theme("tomorrow")
+            end,
+            set_light_mode = function()
+              apply_theme("pyments")
+            end,
+          })
+        end)
+
+        if not ok then
+          apply_theme("tomorrow")
+        end
       end,
     },
     {
