@@ -118,6 +118,8 @@ vim.cmd('qa')
         run(project, '''
 assert(vim.v.this_session == '', 'Explicit file startup must not restore the workspace')
 assert(vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':t') == 'first.txt')
+local tree = assert(require('nvim-tree.api').tree.winid(), 'File tree was not opened')
+assert(vim.api.nvim_win_get_width(tree) == 28, 'Unexpected file tree width')
 vim.cmd('qa')
 ''', 'first.txt')
         assert before == {p.name: p.read_bytes() for p in sessions.glob('*.vim')}, 'Explicit file startup overwrote the saved workspace'

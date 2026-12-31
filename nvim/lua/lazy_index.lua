@@ -65,10 +65,9 @@ require("lazy").setup({
       end,
     },
     {
-      "norcalli/nvim-colorizer.lua",
-      config = function()
-        require('colorizer').setup()
-      end
+      "catgoose/nvim-colorizer.lua",
+      name = "colorizer",
+      opts = {},
     },
     {
       "nvim-tree/nvim-tree.lua",
@@ -85,8 +84,16 @@ require("lazy").setup({
             enable = true,
             update_root = false,
           },
+          renderer = {
+            root_folder_label = ":t",
+            icons = {
+              web_devicons = { file = { color = false } },
+              git_placement = "right_align",
+              glyphs = { git = { untracked = "•" } },
+            },
+          },
           view = {
-            width = 40,
+            width = 28,
             side = "left",
             preserve_window_proportions = true,
           },
@@ -109,7 +116,8 @@ require("lazy").setup({
           end,
         }
 
-        -- Auto-open nvim-tree on startup
+        -- Opening the tree can yield to BufEnter before the window is visible.
+        local opening = true
         vim.api.nvim_create_autocmd("VimEnter", {
           callback = function()
             vim.defer_fn(function()
@@ -117,42 +125,28 @@ require("lazy").setup({
               if not api.tree.is_visible() then
                 api.tree.toggle({ focus = false })
               end
+              opening = false
             end, 100)
           end,
         })
 
         -- Prevent closing nvim-tree (with debounce to avoid rapid triggers)
-        local reopening = false
         vim.api.nvim_create_autocmd("BufEnter", {
           callback = function()
-            if reopening then return end
+            if opening then return end
 
+            opening = true
             vim.defer_fn(function()
               local api = require("nvim-tree.api")
-              -- Check if nvim-tree exists but is not visible
               if not api.tree.is_visible() then
-                local buffers = vim.api.nvim_list_bufs()
-                local has_nvim_tree_buf = false
-
-                for _, buf in ipairs(buffers) do
-                  if vim.api.nvim_buf_is_valid(buf) then
-                    local ft = vim.api.nvim_buf_get_option(buf, 'filetype')
-                    if ft == 'NvimTree' then
-                      has_nvim_tree_buf = true
-                      break
-                    end
-                  end
-                end
-
-                -- Only try to open if there's no existing nvim-tree buffer
-                if not has_nvim_tree_buf then
-                  reopening = true
+                local has_tree = vim.iter(vim.api.nvim_list_bufs()):any(function(buf)
+                  return vim.bo[buf].filetype == "NvimTree"
+                end)
+                if not has_tree then
                   api.tree.toggle({ focus = false })
-                  vim.defer_fn(function()
-                    reopening = false
-                  end, 200)
                 end
               end
+              opening = false
             end, 50)
           end,
         })
@@ -185,39 +179,16 @@ require("lazy").setup({
       end,
     },
     {
-      "f-person/auto-dark-mode.nvim",
-      lazy = false,
-      priority = 1001,
-      dependencies = { "ray-d-song/calm.nvim" },
-      config = function()
-        local function apply_theme(preset)
-          require("calm").setup({
-            preset = preset,
-          })
-          vim.cmd.colorscheme("calm")
-        end
-
-        local ok = pcall(function()
-          require("auto-dark-mode").setup({
-            update_interval = 1000,
-            set_dark_mode = function()
-              apply_theme("tomorrow")
-            end,
-            set_light_mode = function()
-              apply_theme("pyments")
-            end,
-          })
-        end)
-
-        if not ok then
-          apply_theme("tomorrow")
-        end
-      end,
-    },
-    {
       "ray-d-song/calm.nvim",
       lazy = false,
       priority = 1000,
+      config = function()
+        vim.o.background = "light"
+        require("calm").setup({ preset = "paper", highlights = require("calm.presets.paper").highlights })
+        vim.cmd.colorscheme("calm")
+        -- Flush the theme before the remaining plugins block the first redraw.
+        vim.cmd.redraw()
+      end,
     },
     {
       'smoka7/hop.nvim',
